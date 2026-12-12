@@ -145,10 +145,6 @@ class DDGI {
 	static var blendCascade: ConstantLocation;
 	static var blendOffset: ConstantLocation;
 	static var blendRelocate: ConstantLocation;
-	static var relocateFrames = 0;
-	static var settleFrames = 0;
-	static inline var SETTLE_FRAMES = 150;
-	static var blendSettle: ConstantLocation;
 	static var blendOffsets: TextureUnit;
 
 	static var frame = 0;
@@ -348,7 +344,6 @@ class DDGI {
 		blendStride = shBlend.getConstantLocation("ddgiUpdateStride");
 		blendOffset = shBlend.getConstantLocation("ddgiUpdateOffset");
 		blendRelocate = shBlend.getConstantLocation("ddgiRelocate");
-		blendSettle = shBlend.getConstantLocation("ddgiSettle");
 		blendOffsets = shBlend.getTextureUnit("ddgiOffsets");
 
 		shResolve = path.getComputeShader("ddgi_resolve");
@@ -486,33 +481,11 @@ class DDGI {
 		// scrolled, so that the probes entering it never show the data of the
 		// slot's previous probe.
 		frame++;
-		#if rp_ddgi_rt
-		// Probe relocation (hardware rays) runs a while after a change only:
-		// on the random rays of every update the probes near surfaces never
-		// settled, and each move changed the light around them by moments.
-		// All probes after a reset or when an object moved; when the grid
-		// scrolls, only the probes entering it (their own countdown, see
-		// ddgi_blend): restarting all of them made the light glow on the
-		// objects near the camera every time it moved
-		// Settle: all probes every frame, faster blend, so the bounces build
-		// up in a few seconds (each one goes through the probes once more)
-		if (reset) settleFrames = SETTLE_FRAMES;
-		if (reset) relocateFrames = Std.int(SETTLE_FRAMES * 0.4); // full step, see ddgi_blend
-		else if (rt && DDGIScene.moved) relocateFrames = 120;
-		var relocate = rt ? (relocateFrames > 0 ? 2 : 1) : 0;
-		if (relocateFrames > 0) relocateFrames--;
-		var settle = settleFrames > 0;
-		var settleAmount = settle ? 1.0 : 0.0;
-		if (settleFrames > 0) settleFrames--;
-		#else
-		var relocate = rt ? 1 : 0;
-		var settle = false;
-		var settleAmount = 0.0;
-		#end
+		var relocate = rt ? 1 : 0; // from the fixed rays in ddgi_blend
 		for (c in 0...Main.ddgiCascadeCount) {
 			var scrolled = Math.round(grid[c * 3]) != Math.round(gridPrev[c * 3]) || Math.round(grid[c * 3 + 1]) != Math.round(gridPrev[c * 3 + 1]) ||
 				Math.round(grid[c * 3 + 2]) != Math.round(gridPrev[c * 3 + 2]);
-			var stride = (reset || scrolled || settle) ? 1 : Main.ddgiUpdateStride;
+			var stride = (reset || scrolled) ? 1 : Main.ddgiUpdateStride;
 			var offset = stride == 1 ? 0 : frame % stride;
 			var updated = Std.int((probeCount() + stride - 1) / stride);
 
@@ -575,7 +548,6 @@ class DDGI {
 			Compute.setInt(blendStride, stride);
 			Compute.setInt(blendOffset, offset);
 			Compute.setInt(blendRelocate, relocate);
-			Compute.setFloat(blendSettle, settleAmount);
 			Compute.setTexture(blendOffsets, rts.get("ddgi_offsets").image, kha.compute.Access.ReadWrite);
 			Compute.compute(updated, 1, 1);
 		}

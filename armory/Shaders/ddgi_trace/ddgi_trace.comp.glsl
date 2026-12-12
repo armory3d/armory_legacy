@@ -64,7 +64,7 @@ void main() {
 	ivec3 g = ddgiGlobalCoord(s, ddgiGridMin(cascade));
 	vec4 offset = texelFetch(ddgiOffsets, ddgiProbeTile(s, cascade), 0);
 	vec3 origin = ddgiProbeBasePosition(g, cascade) + offset.xyz;
-	vec3 dir = ddgiRayDirection(ray, ddgiRayRotation);
+	vec3 dir = ddgiRayDirection(ray, ddgiRayRotation, false);
 
 	vec3 color = vec3(0.0);
 	float alpha = 0.0;
@@ -72,7 +72,7 @@ void main() {
 	bool backface = false;
 	float t = 0.0;
 
-	if (mod(offset.w, 2.0) > 0.5) { // w: enabled + 2 * relocation countdown
+	if (offset.w > 0.5) {
 		for (int i = 0; i < 160; ++i) {
 			if (t > ddgiMaxRayDistance) break;
 			vec3 P = origin + dir * t;

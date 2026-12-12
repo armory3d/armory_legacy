@@ -144,6 +144,7 @@ vec2 ddgiAtlasUV(const ivec3 s, const int c, const vec3 dir, const int tileSize)
 }
 
 // Ray directions: a spherical Fibonacci set, randomly rotated every frame
+#define DDGI_FIXED_RAYS 32
 vec3 ddgiSphericalFibonacci(const float i, const float n) {
 	const float PHI = 1.6180339887;
 	float phi = 6.2831853 * fract(i * (PHI - 1.0));
@@ -152,8 +153,15 @@ vec3 ddgiSphericalFibonacci(const float i, const float n) {
 	return vec3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta);
 }
 
-vec3 ddgiRayDirection(const int i, const mat4 rotation) {
-	return normalize(mat3(rotation) * ddgiSphericalFibonacci(float(i), float(ddgiRaysPerProbe)));
+// With fixedRays (hardware rays, RTXGI): the first DDGI_FIXED_RAYS rays form
+// their own set that is never rotated, for probe relocation and classification
+// only, the others are rotated and feed the light. On random directions a probe
+// near a surface saw another closest hit and backface ratio every update, it
+// never stopped moving and the light around it glowed
+vec3 ddgiRayDirection(const int i, const mat4 rotation, const bool fixedRays) {
+	if (!fixedRays) return normalize(mat3(rotation) * ddgiSphericalFibonacci(float(i), float(ddgiRaysPerProbe)));
+	if (i < DDGI_FIXED_RAYS) return ddgiSphericalFibonacci(float(i), float(DDGI_FIXED_RAYS));
+	return normalize(mat3(rotation) * ddgiSphericalFibonacci(float(i - DDGI_FIXED_RAYS), float(ddgiRaysPerProbe - DDGI_FIXED_RAYS)));
 }
 
 // Voxel clipmap helpers (clipmaps[] is the voxel GI uniform, read as a global:
@@ -240,7 +248,7 @@ vec4 ddgiSampleCascade(const vec3 P, const vec3 n, const vec3 v, const int c,
 		ivec3 g = gridMin + base + corner;
 		ivec3 s = ddgiStorageCoord(g);
 		vec4 offset = texelFetch(ddgiOffsets, ddgiProbeTile(s, c), 0);
-		if (mod(offset.w, 2.0) < 0.5) continue; // probe inside geometry (w: enabled + 2 * relocation countdown)
+		if (offset.w < 0.5) continue; // probe inside geometry
 
 		vec3 probeP = ddgiProbeBasePosition(g, c) + offset.xyz;
 		vec3 trilinear = mix(1.0 - alpha, alpha, vec3(corner));

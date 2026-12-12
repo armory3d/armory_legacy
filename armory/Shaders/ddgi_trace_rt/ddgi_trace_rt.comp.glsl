@@ -33,7 +33,7 @@ void main() {
 	ivec3 g = ddgiGlobalCoord(s, ddgiGridMin(cascade));
 	vec4 offset = texelFetch(ddgiOffsets, ddgiProbeTile(s, cascade), 0);
 	vec3 origin = ddgiProbeBasePosition(g, cascade) + offset.xyz;
-	vec3 dir = ddgiRayDirection(ray, ddgiRayRotation);
+	vec3 dir = ddgiRayDirection(ray, ddgiRayRotation, true);
 
 	vec3 color;
 	float hitDistance = ddgiTraceRay(origin, dir, 0.0, ddgiMaxRayDistance, false, false, color);

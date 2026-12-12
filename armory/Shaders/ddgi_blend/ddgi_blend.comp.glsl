@@ -26,17 +26,10 @@ uniform mat4 ddgiRayRotation;
 uniform int ddgiCascade;      // see ddgi_trace
 uniform int ddgiUpdateStride;
 uniform int ddgiUpdateOffset;
-// Hardware rays: probe relocation from the ray hits (RTXGI) instead of the
-// voxel SDF (ddgi_relocate), offsets read and written here. 0: voxel rays,
-// 1: relocate the probes still counting down only, 2: relocate all (reset,
-// an object moved). The offsets' w is enabled (0/1) + 2 * the number of
-// updates a probe still relocates: it starts when the probe enters the grid
+// Hardware rays (1): probe relocation and classification from the fixed rays
+// (RTXGI, see ddgiRayDirection) instead of the voxel SDF (ddgi_relocate),
+// offsets read and written here; the light from the other rays only
 uniform int ddgiRelocate;
-// 1 for the first frames after a reset: all probes update every frame, the
-// blend converges faster and the probes relocate at full step, so the light
-// (and its bounces, each going through the probes once more) settles in a
-// few seconds instead of glowing on objects for many after the start
-uniform float ddgiSettle;
 uniform layout(rgba16f) image2D ddgiOffsets;
 
 shared vec4 rayData[ddgiRaysPerProbe];
@@ -54,10 +47,13 @@ void main() {
 	float maxDepth = ddgiMaxDepth(cascade);
 	ivec2 local = ivec2(gl_LocalInvocationID.xy);
 
+	bool fixedRays = ddgiRelocate != 0;
+	int firstRay = fixedRays ? DDGI_FIXED_RAYS : 0; // first ray of the light
+
 	int threadIndex = local.x + local.y * DDGI_DEPTH_TILE;
 	for (int i = threadIndex; i < ddgiRaysPerProbe; i += DDGI_DEPTH_TILE * DDGI_DEPTH_TILE) {
 		rayData[i] = imageLoad(ddgiRays, ivec2(i + cascade * ddgiRaysPerProbe, localProbe));
-		rayDir[i] = ddgiRayDirection(i, ddgiRayRotation);
+		rayDir[i] = ddgiRayDirection(i, ddgiRayRotation, fixedRays);
 	}
 	barrier();
 
@@ -68,7 +64,7 @@ void main() {
 	if (threadIndex == 0) {
 		vec3 cur = vec3(0.0);
 		float n = 0.0;
-		for (int i = 0; i < ddgiRaysPerProbe; ++i) {
+		for (int i = firstRay; i < ddgiRaysPerProbe; ++i) {
 			if (rayData[i].a <= -2.0) continue;
 			cur += rayData[i].rgb;
 			n += 1.0;
@@ -93,33 +89,25 @@ void main() {
 		any(lessThan(g, gridMinPrev)) || any(greaterThanEqual(g, gridMinPrev + ddgiProbeCount));
 
 	float backfaces = 0.0;
-	for (int i = 0; i < ddgiRaysPerProbe; ++i) backfaces += rayData[i].a <= -2.0 ? 1.0 : 0.0;
-	backfaces /= float(ddgiRaysPerProbe);
+	for (int i = firstRay; i < ddgiRaysPerProbe; ++i) backfaces += rayData[i].a <= -2.0 ? 1.0 : 0.0;
+	backfaces /= float(ddgiRaysPerProbe - firstRay);
 
-	vec4 offsetData = imageLoad(ddgiOffsets, tile);
-	// Probes entering the grid relocate for 30 updates; after a reset the
-	// settle phase moves them all instead
-	float countdown = ddgiReset != 0 ? 0.0 : fresh ? 30.0 : floor(offsetData.w * 0.5 + 0.25);
-	float step = (fresh || ddgiSettle > 0.5) ? 1.0 : 0.25;
-	float hysteresisBase = mix(ddgiHysteresis, min(ddgiHysteresis, 0.85), ddgiSettle);
-	if (ddgiRelocate != 0 && threadIndex == 0 && (ddgiRelocate == 2 || countdown > 0.0)) {
-		// The rays started from the current offset: move the probe out of the
-		// geometry it is in (behind the closest backface), away from a front
-		// face that is too close, or else back towards its grid position.
-		// Probes seeing mostly backfaces are disabled until they get out.
-		// With hysteresis: the ray directions are random every update, a
-		// probe close to a surface crossed the thresholds now and then,
-		// switched off and on or jumped back and forth, and the light around
-		// it flickered by moments (at the base of an emissive cone)
+	if (fixedRays && threadIndex == 0) {
+		// The fixed rays started from the current offset: move the probe out
+		// of the geometry it is in (behind the closest backface), away from a
+		// front face that is too close, or else back towards its grid
+		// position. Probes seeing mostly backfaces are disabled. The fixed
+		// rays see the same hits as long as nothing moves: the probes stay put
 		float spacing = ddgiCascadeSpacing(cascade);
 		float minFront = spacing * 0.25;
 		float maxOffset = spacing * 0.45;
-		float closestBack = 1e27, closestFront = 1e27, farthestFront = 0.0;
+		float closestBack = 1e27, closestFront = 1e27, farthestFront = 0.0, fixedBackfaces = 0.0;
 		vec3 closestBackDir = vec3(0.0), closestFrontDir = vec3(0.0), farthestFrontDir = vec3(0.0);
-		for (int i = 0; i < ddgiRaysPerProbe; ++i) {
+		for (int i = 0; i < DDGI_FIXED_RAYS; ++i) {
 			float d = rayData[i].a;
 			if (d <= -2.0) {
 				d = -d - 2.0;
+				fixedBackfaces += 1.0;
 				if (d < closestBack) { closestBack = d; closestBackDir = rayDir[i]; }
 			}
 			else {
@@ -128,33 +116,29 @@ void main() {
 				if (d > farthestFront) { farthestFront = d; farthestFrontDir = rayDir[i]; }
 			}
 		}
-		vec3 offset = offsetData.xyz;
-		bool wasEnabled = mod(offsetData.w, 2.0) > 0.5;
-		bool enabled = fresh ? backfaces <= 0.25 : (wasEnabled ? backfaces <= 0.35 : backfaces < 0.15);
+		bool enabled = fixedBackfaces / float(DDGI_FIXED_RAYS) <= 0.25;
+		vec3 offset = imageLoad(ddgiOffsets, tile).xyz;
 		vec3 move = vec3(0.0);
 		if (!enabled && closestBack < 1e26) {
-			// Inside: out at once, the probe is disabled meanwhile
+			// Inside: out through the closest backface
 			move = closestBackDir * (closestBack + minFront * 0.5);
 		}
 		else if (closestFront < minFront) {
-			// Away from the closest surface, if that does not head into
-			// another one. A quarter per update: one ray passing closer than
-			// the others made the probe jump
+			// Away from the closest surface, if that does not head into another one
 			if (dot(closestFrontDir, farthestFrontDir) <= 0.0)
-				move = farthestFrontDir * min(minFront - closestFront, farthestFront * 0.5) * step;
+				move = farthestFrontDir * min(minFront - closestFront, farthestFront * 0.5);
 			else
-				move = -closestFrontDir * (minFront - closestFront) * step;
+				move = -closestFrontDir * (minFront - closestFront);
 		}
 		else if (closestFront > minFront * 2.0 && dot(offset, offset) > 1e-8) {
 			// Back towards the grid position once clearly away from the
-			// surfaces, gradually
-			float back = min(closestFront - minFront * 2.0, length(offset)) * 0.25;
-			move = -normalize(offset) * back;
+			// surfaces (the margin keeps it from going back and forth)
+			move = -normalize(offset) * min(closestFront - minFront * 2.0, length(offset));
 		}
 		vec3 next = offset + move;
 		float len = length(next);
 		if (len > maxOffset) next *= maxOffset / len;
-		imageStore(ddgiOffsets, tile, vec4(next, (enabled ? 1.0 : 0.0) + 2.0 * max(countdown - 1.0, 0.0)));
+		imageStore(ddgiOffsets, tile, vec4(next, enabled ? 1.0 : 0.0));
 	}
 
 	// Depth
@@ -162,7 +146,7 @@ void main() {
 		vec3 texelDir = ddgiTexelDirection(local, DDGI_DEPTH_TILE);
 		vec2 result = vec2(0.0);
 		float sumWeight = 0.0;
-		for (int i = 0; i < ddgiRaysPerProbe; ++i) {
+		for (int i = firstRay; i < ddgiRaysPerProbe; ++i) {
 			float w = max(0.0, dot(texelDir, rayDir[i]));
 			if (w <= 0.0) continue;
 			w = pow(w, 50.0);
@@ -179,7 +163,7 @@ void main() {
 		ivec2 texel = tile * DDGI_DEPTH_TILE + local;
 		if (!fresh) {
 			vec3 prev = imageLoad(ddgiDepth, texel).rgb;
-			depth = mix(depth, prev, hysteresisBase);
+			depth = mix(depth, prev, ddgiHysteresis);
 		}
 		imageStore(ddgiDepth, texel, vec4(depth, 1.0));
 	}
@@ -189,7 +173,7 @@ void main() {
 		vec3 texelDir = ddgiTexelDirection(local, DDGI_IRR_TILE);
 		vec4 result = vec4(0.0);
 		float sumWeight = 0.0;
-		for (int i = 0; i < ddgiRaysPerProbe; ++i) {
+		for (int i = firstRay; i < ddgiRaysPerProbe; ++i) {
 			float w = max(0.0, dot(texelDir, rayDir[i]));
 			if (w <= 0.0) continue;
 			vec4 r = rayData[i];
@@ -208,7 +192,7 @@ void main() {
 			// noise of one update in a bright scene and the light moved
 			// around like firelight
 			float fast = smoothstep(0.4, 0.8, probeChange);
-			float hysteresis = hysteresisBase * mix(1.0, 0.5, fast);
+			float hysteresis = ddgiHysteresis * mix(1.0, 0.5, fast);
 			// Otherwise one update moves a texel by at most twice (half) its
 			// value: a few rays reaching a lamp or a bright gap made spots
 			// pulse. Real changes still go through, over several updates
