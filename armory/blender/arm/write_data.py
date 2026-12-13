@@ -158,8 +158,8 @@ def remove_readonly(func, path, excinfo):
     func(path)
 
 
-def write_khafilejs(is_play, export_physics: bool, export_navigation: bool, export_ui: bool, export_network: bool, is_publish: bool,
-                    import_traits: List[str]) -> None:
+def write_khafilejs(is_play, export_physics: bool, export_navigation: bool, export_ui: bool, export_network: bool,
+                    export_particles: bool, is_publish: bool, import_traits: List[str]) -> None:
     wrd = bpy.data.worlds['Arm']
     rpdat = arm.utils.get_rp()
 
@@ -175,7 +175,7 @@ def write_khafilejs(is_play, export_physics: bool, export_navigation: bool, expo
     do_relpath_sdk = rel_path and on_same_drive(sdk_path, project_path)
 
     # Determine if assets should go to data folder (used for hook assets and later)
-    use_data_dir = is_publish and (state.target == 'krom-windows' or state.target == 'krom-linux' or state.target == 'windows-hl' or state.target == 'linux-hl' or state.target == 'html5')
+    use_data_dir = is_publish and (state.target == 'krom-windows' or state.target == 'krom-linux' or state.target == 'windows-hl' or state.target == 'windows' or state.target == 'linux-hl' or state.target == 'html5')
 
     with open('khafile.js', 'w', encoding="utf-8") as khafile:
         khafile.write(
@@ -459,12 +459,8 @@ let project = new Project('""" + arm.utils.safesrc(wrd.arm_project_name + '-' + 
         if rpdat.arm_morph_target != 'Off':
             assets.add_khafile_def('arm_morph_target')
 
-        if rpdat.arm_particles != 'Off':
+        if export_particles:
             assets.add_khafile_def('arm_particles')
-            if rpdat.arm_particles == 'GPU':
-                assets.add_khafile_def('arm_gpu_particles')
-            elif rpdat.arm_particles == 'CPU':
-                assets.add_khafile_def('arm_cpu_particles')
 
         if rpdat.rp_draw_order == 'Index':
             assets.add_khafile_def('arm_draworder_index')
