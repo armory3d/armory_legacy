@@ -20,6 +20,11 @@ class RenderPathDeferred {
 	static var ssgitexb = "singleb";
 	#end
 
+	#if (rp_ssr_voxel_fallback && rp_ssrefr)
+	// The refractive backfaces (gbufferD2) were drawn this frame for the SSR
+	static var refrBackfacesDrawn = false;
+	#end
+
 	#if rp_upscale
 	static var upscaleFlip = false;
 	static var upscaleW = 0;
@@ -79,6 +84,12 @@ class RenderPathDeferred {
 			#if (rp_voxels == "Voxel GI")
 			Inc.initGI("voxels_diffuse");
 			Inc.initGI("voxels_specular");
+			#if rp_ddgi
+			DDGI.init(path);
+			#end
+			#if rp_ddgi_debug
+			path.loadShader("shader_datas/ddgi_debug/ddgi_debug");
+			#end
 			#else
 			path.loadShader("shader_datas/deferred_light/deferred_light_VoxelAOvar");
 			Inc.initGI("voxels_ao");
@@ -457,6 +468,24 @@ class RenderPathDeferred {
 		}
 		#end
 
+		#if rp_ddgi
+		{
+			// Full resolution depth for the DDGI passes (resolve, ray traced
+			// reflections): the farthest of 2x2 in "half" puts the outline of
+			// objects on what is behind them, it showed as stair steps lit
+			// with the background's light
+			path.loadShader("shader_datas/copy_pass/copy_pass");
+			var t = new RenderTargetRaw();
+			t.name = "ddgi_d";
+			t.width = 0;
+			t.height = 0;
+			t.displayp = Inc.getDisplayp();
+			t.format = "R32";
+			t.scale = Inc.getSuperSampling();
+			path.createRenderTarget(t);
+		}
+		#end
+
 		#if (rp_ssrefr || arm_voxelgi_refract)
 		{
 			var t = new RenderTargetRaw();
@@ -476,6 +505,19 @@ class RenderPathDeferred {
 			path.loadShader("shader_datas/ssrefr_pass/ssrefr_pass");
 			#if arm_voxelgi_refract
 			path.loadShader("shader_datas/ssrefr_pass/ssrefr_resolve");
+
+			#if rp_ddgi_rt
+			// Depth of the refractive layer for the hardware ray refraction
+			// (DDGI.refract), copied as the depth buffer is bound
+			var t = new RenderTargetRaw();
+			t.name = "refr_d";
+			t.width = 0;
+			t.height = 0;
+			t.displayp = Inc.getDisplayp();
+			t.format = "R32";
+			t.scale = Inc.getSuperSampling();
+			path.createRenderTarget(t);
+			#end
 
 			// Screen space refraction hits (uv, confidence, attenuation), gathered
 			// by ssrefr_resolve which falls back to the voxels
@@ -508,7 +550,7 @@ class RenderPathDeferred {
 			t.width = 0;
 			t.height = 0;
 			t.displayp = Inc.getDisplayp();
-			t.format = "R32";
+			t.format = "RGBA128"; // depth, normal
 			t.scale = Inc.getSuperSampling();
 			t.depth_buffer = "refrdepth";
 			path.createRenderTarget(t);
@@ -582,6 +624,19 @@ class RenderPathDeferred {
 				// SSR color and confidence, read by the voxel specular resolve
 				// (temporally accumulated), its history and the raw SSR result
 				path.loadShader("shader_datas/ssr_pass/ssr_temporal");
+				#if rp_ssrefr
+				// Closest refractive backface per 16x16 tile, see ssr_glass
+				path.loadShader("shader_datas/ssr_pass/ssr_glass");
+				var t = new RenderTargetRaw();
+				t.name = "ssr_glass";
+				t.width = 0;
+				t.height = 0;
+				t.displayp = Inc.getDisplayp();
+				t.format = "R32";
+				t.scale = Inc.getSuperSampling() / 16;
+				path.createRenderTarget(t);
+				#end
+
 				for (name in ["ssr_fallback", "ssr_hist", "ssr_raw"]) {
 					var t = new RenderTargetRaw();
 					t.name = name;
@@ -719,6 +774,12 @@ class RenderPathDeferred {
 		path.drawShader("shader_datas/downsample_depth/downsample_depth");
 		#end
 
+		#if rp_ddgi
+		path.setTarget("ddgi_d");
+		path.bindTarget("_main", "tex");
+		path.drawShader("shader_datas/copy_pass/copy_pass");
+		#end
+
 		#if (rp_shadowmap)
 		// atlasing is exclusive for now
 		#if arm_shadowmap_atlas
@@ -773,6 +834,24 @@ class RenderPathDeferred {
 
 		// Voxels
 		#if (rp_voxels != 'Off')
+		#if rp_ddgi_rt
+		if (armory.data.Config.raw.rp_gi != false && DDGI.hardwareRays())
+		{
+			// Hardware rays: the probes, reflections and refraction trace the
+			// triangles, no voxels
+			if (iron.RenderPath.pre_clear == true) {
+				DDGI.reset = true;
+				iron.RenderPath.pre_clear = false;
+			}
+			DDGI.update();
+			if (iron.RenderPath.res_pre_clear == true) {
+				iron.RenderPath.res_pre_clear = false;
+				path.clearImage("voxels_diffuse", 0x00000000);
+				path.clearImage("voxels_specular", 0x00000000);
+			}
+		}
+		else
+		#end
 		if (armory.data.Config.raw.rp_gi != false)
 		{
 			var path = RenderPath.active;
@@ -781,6 +860,9 @@ class RenderPathDeferred {
 
 			if (iron.RenderPath.pre_clear == true)
 			{
+				#if rp_ddgi
+				DDGI.reset = true;
+				#end
 				path.clearImage("voxels", 0x00000000);
 				path.clearImage("voxelsOut", 0x00000000);
 				path.clearImage("voxelsOutB", 0x00000000);
@@ -819,6 +901,10 @@ class RenderPathDeferred {
 			Inc.computeVoxelsSDF();
 			#end
 
+			#if rp_ddgi
+			DDGI.update();
+			#end
+
 			if (iron.RenderPath.res_pre_clear == true) {
 				iron.RenderPath.res_pre_clear = false;
 				#if (rp_voxels == "Voxel GI")
@@ -843,8 +929,28 @@ class RenderPathDeferred {
 			// Screen space reflections of the previous frame, the voxel
 			// specular resolve only traces cones where they found nothing
 			if (armory.data.Config.raw.rp_ssr != false) {
+				#if rp_ssrefr
+				// Closest backface depth of the refractive meshes, drawn here
+				// for the SSR rays and kept for the refraction below: the glass
+				// is neither in the depth buffer nor in the lit image, a ray
+				// going through it found what is behind it (smears under the
+				// wine glass). Rays crossing it fall back to the hardware rays
+				path.setTarget("gbufferD2");
+				path.clearTarget(0x00000000, 1.0);
+				if (armory.data.Config.raw.rp_ssrefr != false) {
+					path.drawMeshes("refraction_backface");
+					refrBackfacesDrawn = true;
+				}
+				path.setTarget("ssr_glass");
+				path.bindTarget("gbufferD2", "gbufferD2");
+				path.drawShader("shader_datas/ssr_pass/ssr_glass");
+				#end
 				path.setTarget("ssr_raw");
 				path.bindTarget("ssr_prev", "tex");
+				#if rp_ssrefr
+				path.bindTarget("gbufferD2", "gbufferD2");
+				path.bindTarget("ssr_glass", "ssrGlass");
+				#end
 				path.bindTarget("_main", "gbufferD");
 				path.bindTarget("gbuffer0", "gbuffer0");
 				path.bindTarget("gbuffer1", "gbuffer1");
@@ -918,7 +1024,15 @@ class RenderPathDeferred {
 			Inc.resolveAO();
 			path.bindTarget("voxels_ao", "voxels_ao");
 			#else
+			#if rp_ddgi
+			DDGI.resolve();
+			#else
 			Inc.resolveDiffuse();
+			#end
+			#if rp_ddgi_rt
+			if (DDGI.hardwareRays()) DDGI.reflect();
+			else
+			#end
 			Inc.resolveSpecular();
 			path.bindTarget("voxels_diffuse", "voxels_diffuse");
 			path.bindTarget("voxels_specular", "voxels_specular");
@@ -1012,9 +1126,25 @@ class RenderPathDeferred {
 		}
 		#end
 
+		#if rp_ddgi_debug
+		if (armory.data.Config.raw.rp_gi != false) {
+			#if (!kha_opengl)
+			path.setDepthFrom("tex", "gbuffer1"); // Unbind depth so we can read it
+			#end
+			path.setTarget("tex");
+			DDGI.drawDebug();
+			#if (!kha_opengl)
+			path.setDepthFrom("tex", "gbuffer0"); // Re-bind depth
+			#end
+		}
+		#end
+
 		#if rp_blending
 		{
 			path.setTarget("tex");
+			#if rp_ddgi
+			Inc.bindDDGI();
+			#end
 			path.drawMeshes("blend");
 		}
 		#end
@@ -1070,6 +1200,53 @@ class RenderPathDeferred {
 		}
 		#end
 
+		// Screen space reflections of the opaque surfaces, before the refractive
+		// layer: it writes its own normal, roughness and color into gbuffer0/1, SSR
+		// after it mirrored the composited image on the glass (ghosts in bottles)
+		#if (rp_ssr && !rp_ssr_voxel_fallback)
+		{
+			if (armory.data.Config.raw.rp_ssr != false) {
+				#if (!kha_opengl)
+				path.setDepthFrom("tex", "gbuffer1"); // Unbind depth so we can read it
+				#end
+
+				#if rp_ssr_half
+				var targeta = "ssra";
+				var targetb = "ssrb";
+				#else
+				var targeta = "buf";
+				var targetb = "gbuffer1";
+				#end
+
+				path.setTarget(targeta);
+				path.bindTarget("tex", "tex");
+				#if rp_ssr_half
+				path.bindTarget("half", "gbufferD");
+				#else
+				path.bindTarget("_main", "gbufferD");
+				#end
+
+				path.bindTarget("gbuffer0", "gbuffer0");
+				path.bindTarget("gbuffer1", "gbuffer1");
+				path.drawShader("shader_datas/ssr_pass/ssr_pass");
+
+				path.setTarget(targetb);
+				path.bindTarget(targeta, "tex");
+				path.bindTarget("gbuffer0", "gbuffer0");
+				path.drawShader("shader_datas/blur_adaptive_pass/blur_adaptive_pass_x");
+
+				path.setTarget("tex");
+				path.bindTarget(targetb, "tex");
+				path.bindTarget("gbuffer0", "gbuffer0");
+				path.drawShader("shader_datas/blur_adaptive_pass/blur_adaptive_pass_y3_blend");
+
+				#if (!kha_opengl)
+				path.setDepthFrom("tex", "gbuffer0");
+				#end
+			}
+		}
+		#end
+
 		#if rp_ssrefr
 		{
 			if (armory.data.Config.raw.rp_ssrefr != false)
@@ -1105,6 +1282,9 @@ class RenderPathDeferred {
 					path.bindTarget("voxelsOut", "voxels");
 					path.bindTarget("voxelsSDF", "voxelsSDF");
 					#end
+					#if rp_ddgi
+					Inc.bindDDGI();
+					#end
 
 					#if rp_shadowmap
 					{
@@ -1120,6 +1300,41 @@ class RenderPathDeferred {
 					path.bindTarget("gbufferD3", "gbufferD3");
 					#end
 					path.drawMeshes(context);
+
+					#if (rp_ddgi_rt && arm_voxelgi_refract)
+					if (armory.data.Config.raw.rp_gi != false && DDGI.hardwareRays()) {
+						// Screen space hits first when screen space refraction is
+						// on, hardware rays where they are not confident (or
+						// everywhere), composited over tex
+						path.setTarget("refr_ss");
+						#if rp_ssrefr_screen
+						path.bindTarget("refr", "tex");
+						path.bindTarget("gbufferD1", "gbufferD1");
+						path.bindTarget("gbufferD2", "gbufferD2");
+						path.bindTarget("gbuffer0", "gbuffer0");
+						path.bindTarget("gbuffer1", "tex1");
+						path.bindTarget("_main", "gbufferD");
+						path.bindTarget("gbuffer_refraction", "gbuffer_refraction");
+						path.drawShader("shader_datas/ssrefr_pass/ssrefr_pass");
+						#else
+						path.clearTarget(0x00000000); // No hits: zero confidence
+						#end
+
+						#if (!kha_opengl)
+						path.setDepthFrom("gbuffer0", "gbuffer1"); // Unbind depth so we can read it
+						path.depthToRenderTarget.set("main", path.renderTargets.get("tex"));
+						#end
+						path.setTarget("refr_d");
+						path.bindTarget("_main", "tex");
+						path.drawShader("shader_datas/copy_pass/copy_pass");
+						#if (!kha_opengl)
+						path.setDepthFrom("gbuffer0", "tex"); // Re-bind depth
+						path.depthToRenderTarget.set("main", path.renderTargets.get("gbuffer0"));
+						#end
+						DDGI.refract();
+						return;
+					}
+					#end
 
 					#if arm_voxelgi_refract
 					// Screen space hits first, then ssrefr_resolve gathers them, falls
@@ -1163,9 +1378,17 @@ class RenderPathDeferred {
 
 				// Closest backface depth of the refractive meshes, used to
 				// find where the refracted ray leaves the medium
-				path.setTarget("gbufferD2");
-				path.clearTarget(0x00000000, 1.0);
-				path.drawMeshes("refraction_backface");
+				#if rp_ssr_voxel_fallback
+				if (!refrBackfacesDrawn)
+				#end
+				{
+					path.setTarget("gbufferD2");
+					path.clearTarget(0x00000000, 1.0);
+					path.drawMeshes("refraction_backface");
+				}
+				#if rp_ssr_voxel_fallback
+				refrBackfacesDrawn = false;
+				#end
 
 				#if rp_ssrefr_nested
 				// Closest frontface depth of the refractive meshes, used to peel
@@ -1182,50 +1405,6 @@ class RenderPathDeferred {
 				#end
 
 				drawLayer("refraction");
-			}
-		}
-		#end
-
-		#if (rp_ssr && !rp_ssr_voxel_fallback)
-		{
-			if (armory.data.Config.raw.rp_ssr != false) {
-				#if (!kha_opengl)
-				path.setDepthFrom("tex", "gbuffer1"); // Unbind depth so we can read it
-				#end
-
-				#if rp_ssr_half
-				var targeta = "ssra";
-				var targetb = "ssrb";
-				#else
-				var targeta = "buf";
-				var targetb = "gbuffer1";
-				#end
-
-				path.setTarget(targeta);
-				path.bindTarget("tex", "tex");
-				#if rp_ssr_half
-				path.bindTarget("half", "gbufferD");
-				#else
-				path.bindTarget("_main", "gbufferD");
-				#end
-
-				path.bindTarget("gbuffer0", "gbuffer0");
-				path.bindTarget("gbuffer1", "gbuffer1");
-				path.drawShader("shader_datas/ssr_pass/ssr_pass");
-
-				path.setTarget(targetb);
-				path.bindTarget(targeta, "tex");
-				path.bindTarget("gbuffer0", "gbuffer0");
-				path.drawShader("shader_datas/blur_adaptive_pass/blur_adaptive_pass_x");
-
-				path.setTarget("tex");
-				path.bindTarget(targetb, "tex");
-				path.bindTarget("gbuffer0", "gbuffer0");
-				path.drawShader("shader_datas/blur_adaptive_pass/blur_adaptive_pass_y3_blend");
-
-				#if (!kha_opengl)
-				path.setDepthFrom("tex", "gbuffer0");
-				#end
 			}
 		}
 		#end
@@ -1486,7 +1665,31 @@ class RenderPathDeferred {
 			path.drawShader("shader_datas/supersample_resolve/supersample_resolve");
 		}
 		#end
+
+		#if rp_overlay_cameras
+		drawOverlayCameras();
+		#end
 	}
+
+	#if rp_overlay_cameras
+	@:access(iron.RenderPath)
+	static function drawOverlayCameras() {
+		if (path.isProbe) return;
+		var mainCam = Scene.active.camera;
+		for (cam in Scene.active.cameras) {
+			if (cam == mainCam || cam.data.raw.overlay != true || !cam.visible) continue;
+			Scene.active.camera = cam;
+			cam.buildProjection();
+			cam.buildMatrix();
+			path.meshesSorted = false;
+			path.setTarget("");
+			path.clearTarget(null, 1.0);
+			path.drawMeshes("overlay");
+		}
+		Scene.active.camera = mainCam;
+		path.meshesSorted = false;
+	}
+	#end
 
 	public static function setupDepthTexture() {
 		#if (!kha_opengl)

@@ -155,7 +155,10 @@ def make_base(con_mesh, parse_opacity):
     frag.write_attrib('vec3 n = normalize(wnormal);')
 
     if mat_state.material.arm_two_sided:
-        frag.write('if (!gl_FrontFacing) n *= -1;')  # Flip normal when drawing back-face
+        # Flip normal when drawing back-face, before the nodes: dotNV (Layer
+        # Weight, Fresnel) taken with the unflipped normal was 0 on every
+        # back-face, the inside of an open glass came out fully "grazing"
+        frag.write_attrib('if (!gl_FrontFacing) n *= -1;')
 
     if not is_displacement and not vattr_written:
         make_attrib.write_vertpos(vert)
@@ -343,7 +346,10 @@ def make_forward_mobile(con_mesh):
         frag.write_attrib('vec3 n = normalize(wnormal);')
 
     if mat_state.material.arm_two_sided:
-        frag.write('if (!gl_FrontFacing) n *= -1;')  # Flip normal when drawing back-face
+        # Flip normal when drawing back-face, before the nodes: dotNV (Layer
+        # Weight, Fresnel) taken with the unflipped normal was 0 on every
+        # back-face, the inside of an open glass came out fully "grazing"
+        frag.write_attrib('if (!gl_FrontFacing) n *= -1;')
 
     make_attrib.write_vertpos(vert)
 
@@ -561,7 +567,7 @@ def make_forward(con_mesh):
             frag.write('fragColor[0].rgb = tonemapFilmic(fragColor[0].rgb);')
 
     # Particle opacity
-    if mat_state.material.arm_particle_flag and arm.utils.get_rp().arm_particles == 'GPU' and mat_state.material.arm_particle_fade:
+    if mat_state.material.arm_particle_flag and mat_state.material.arm_particle_fade:
         frag.write('fragColor[0].rgb *= p_fade;')
 
 
@@ -736,7 +742,28 @@ def make_forward_base(con_mesh, parse_opacity=False, transluc_pass=False):
     # The voxel traces offset their dither pattern by the velocity, which only exists with TAA/motion blur
     velocity = 'velocity' if frag.contains('vec2 velocity =') else 'vec2(0.0)'
 
-    if '_VoxelGI' in wrd.world_defs:
+    if '_DDGI' in wrd.world_defs:
+        # Probe irradiance as in ddgi_resolve (the deferred surfaces): it
+        # replaces the diffuse environment inside the probe grid
+        frag.add_include('std/ddgi_sample.glsl')
+        frag.add_uniform('sampler2D ddgiIrradiance')
+        frag.add_uniform('sampler2D ddgiDepth')
+        frag.add_uniform('sampler2D ddgiOffsets')
+        frag.add_uniform('float ddgiGrid[ddgiCascadeCount * 3]', '_ddgiGrid')
+        frag.write('float ddgiWeight;')
+        frag.write('vec4 ddgiIrr = ddgiSampleIrradiance(wposition, n, vVec, ddgiIrradiance, ddgiDepth, ddgiOffsets, ddgiWeight);')
+        frag.write('indirect = mix(envl, ddgiIrr.rgb * albedo * (1.0 - F) * occlusion, ddgiWeight) * voxelgiDiff;')
+        frag.write('if (roughness < 1.0 && specular > 0.0) {')
+        if '_DDGIRT' in wrd.world_defs:
+            # Nothing voxelized with hardware rays: the probes around the
+            # reflection direction, a blurred reflection
+            frag.write('    float ddgiSpecWeight;')
+            frag.write('    vec4 ddgiSpec = ddgiSampleIrradiance(wposition, reflect(-vVec, n), vVec, ddgiIrradiance, ddgiDepth, ddgiOffsets, ddgiSpecWeight);')
+            frag.write('    indirect += ddgiSpec.rgb * F * ddgiSpecWeight * ddgiWeight * voxelgiRefl;')
+        else:
+            frag.write('    indirect += traceSpecular(wposition, n, voxels, voxelsSDF, vVec, roughness * roughness, clipmaps, gl_FragCoord.xy, ' + velocity + ').rgb * F * voxelgiRefl;')
+        frag.write('}')
+    elif '_VoxelGI' in wrd.world_defs:
         frag.write('vec4 diffuse_indirect = traceDiffuse(wposition, n, voxels, clipmaps);')
         frag.write('indirect = (diffuse_indirect.rgb * albedo * (1.0 - F) + envl * (1.0 - diffuse_indirect.a)) * voxelgiDiff;')
         frag.write('if (roughness < 1.0 && specular > 0.0) {')

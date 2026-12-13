@@ -500,11 +500,36 @@ class ArmRPListItem(bpy.types.PropertyGroup):
     rp_chromatic_aberration: BoolProperty(name="Chromatic Aberration", description="Add chromatic aberration (scene fringe)", default=False, update=assets.invalidate_shader_cache)
     arm_ssr_half_res: BoolProperty(name="Half Res", description="Trace in half resolution", default=True, update=update_renderpath)
     rp_voxels: EnumProperty(
-        items=[('Off', 'Off', 'Off'),
-               ('Voxel GI', 'Voxel GI', 'Voxel GI'),
-               ('Voxel AO', 'Voxel AO', 'Voxel AO')
+        items=[('Off', 'Off', 'No dynamic global illumination'),
+               ('Voxel GI', 'Voxel GI', 'Voxel cone tracing Global Illumination'),
+               ('Voxel AO', 'Voxel AO', 'Voxel cone traced ambient occlusion only'),
+               ('DDGI', 'DDGI Probes', 'Dynamic Diffuse Global Illumination')
                ],
-        name="Voxels", description="Dynamic global illumination", default='Off', update=update_renderpath)
+        name="Method", description="Dynamic global illumination method", default='Off', update=update_renderpath)
+    arm_ddgi_probe_count: IntVectorProperty(name="Probes", description="Number of probes along X, Y and Z in each cascade. The grids follow the camera, centered on it", size=3, default=(16, 16, 8), min=2, max=32, update=update_renderpath)
+    arm_ddgi_spacing: FloatProperty(name="Spacing", description="Distance between the probes of the first (finest) cascade", default=0.5, min=0.05, max=100.0, subtype='DISTANCE', update=update_renderpath)
+    arm_ddgi_cascades: IntProperty(name="Cascades", description="Number of probe grids. Each covers twice the size of the previous one with twice the spacing, giving distant surfaces coarser probes. The cost grows with every cascade, and cascades beyond the voxel scene only see the sky", default=4, min=1, max=30, soft_max=8, update=update_renderpath)
+    arm_ddgi_rays: EnumProperty(
+        items=[('64', '64', '64'),
+               ('128', '128', '128'),
+               ('192', '192', '192'),
+               ('256', '256', '256')],
+        name="Rays", description="Rays traced per probe and frame", default='128', update=update_renderpath)
+    arm_ddgi_update: EnumProperty(
+        items=[('1', 'All', 'Update every probe every frame'),
+               ('2', '1/2', 'Update half of the probes every frame'),
+               ('4', '1/4', 'Update a quarter of the probes every frame'),
+               ('8', '1/8', 'Update an eighth of the probes every frame')],
+        name="Probe Updates", description="Probes traced per frame. Fewer is faster but reacts slower to lighting changes. All probes are updated when the grid scrolls", default='2', update=update_renderpath)
+    arm_ddgi_rays_source: EnumProperty(
+        items=[('Voxels', 'Voxels', 'Trace the probe rays through the voxelized scene'),
+               ('Hardware', 'Hardware Ray Tracing', 'Trace the probe rays and the reflections against the triangles with hardware ray queries (Vulkan, RTX class GPUs). Hits are lit by the scene lights with shadow rays. The scene is not voxelized, unless Trace Refraction needs it. Falls back to the voxels when unavailable')],
+        name="Rays", description="What the probe rays are traced against", default='Voxels', update=update_renderpath)
+    arm_ddgi_ray_length: FloatProperty(name="Ray Length", description="Maximum distance of the probe rays, beyond it the environment is used. Rays also stop where the voxelized scene ends", default=32.0, min=0.5, max=1000.0, subtype='DISTANCE', update=update_renderpath)
+    arm_ddgi_hysteresis: FloatProperty(name="Hysteresis", description="Weight of the previous frames in the probe update. Higher is more stable, lower reacts faster to lighting changes", default=0.97, min=0.0, max=0.995, update=update_renderpath)
+    arm_ddgi_normal_bias: FloatProperty(name="Normal Bias", description="Offset of the shaded point along the surface normal before probe visibility is tested, against self shadowing and leaks. Doubles with each cascade", default=0.25, min=0.0, max=10.0, subtype='DISTANCE', update=update_renderpath)
+    arm_ddgi_view_bias: FloatProperty(name="View Bias", description="Offset of the shaded point towards the camera before probe visibility is tested. Doubles with each cascade", default=0.25, min=0.0, max=10.0, subtype='DISTANCE', update=update_renderpath)
+    arm_ddgi_debug: BoolProperty(name="Show Probes", description="Draw the probes, shaded with their irradiance (disabled probes inside geometry are red). Coarse cascade probes are hidden where a finer cascade covers them", default=False, update=update_renderpath)
     rp_voxelgi_resolution: EnumProperty(
         items=[('32', '32', '32'),
                ('64', '64', '64'),
@@ -517,7 +542,7 @@ class ArmRPListItem(bpy.types.PropertyGroup):
                ('0.5', '0.5', '0.5'),
                ('0.25', '0.25', '0.25')],
         name="Resolution Z", description="3D texture z resolution multiplier", default='1.0', update=update_renderpath)
-    arm_voxelgi_refract: BoolProperty(name="Trace Refraction", description="Use voxels to render refraction", default=False, update=update_renderpath)
+    arm_voxelgi_refract: BoolProperty(name="Trace Refraction", description="Trace refraction through the voxels where screen space refraction misses, or entirely with hardware rays under DDGI Rays = Hardware (needs Screen Space Refraction)", default=False, update=update_renderpath)
     arm_voxelgi_bounces: EnumProperty(
         items=[
         	   ('1', '1', '1'),
@@ -665,11 +690,6 @@ class ArmRPListItem(bpy.types.PropertyGroup):
         items=[('On', 'On', 'On'),
                ('Off', 'Off', 'Off')],
         name='Shape key', description='Enable shape keys', default='On', update=assets.invalidate_shader_cache)
-    arm_particles: EnumProperty(
-        items=[('GPU', 'GPU', 'GPU'),
-               ('CPU', 'CPU', 'CPU'),
-               ('Off', 'Off', 'Off')],
-        name='Particles', description='Enable particle simulation', default='GPU', update=assets.invalidate_shader_cache)
     # Material override flags
     arm_culling: BoolProperty(name="Culling", default=True)
     arm_two_sided_area_light: BoolProperty(name="Two-Sided Area Light", description="Emit light from both faces of area plane", default=False, update=assets.invalidate_shader_cache)
