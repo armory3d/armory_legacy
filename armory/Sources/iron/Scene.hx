@@ -205,7 +205,7 @@ class Scene {
 	}
 
 	static var framePassed = true;
-	public static function setActive(sceneName: String, done: Object->Void = null) {
+	public static function setActive(sceneName: String, done: Object->Void = null, ?onError: kha.AssetError->Void) {
 		if (!framePassed) return;
 		framePassed = false;
 
@@ -237,6 +237,9 @@ class Scene {
 				}
 				#end
 			});
+		}, function(error: kha.AssetError) {
+			framePassed = true;
+			if (onError != null) onError(error);
 		});
 	}
 
@@ -327,7 +330,6 @@ class Scene {
 		return getByName(empties, name);
 	}
 
-	// TODO: solve name referencing for linked objects
 	public function getGroup(name: String): Array<Object> {
 		if (groups == null) groups = new Map();
 		var g = groups.get(name);
@@ -389,12 +391,14 @@ class Scene {
 	#if arm_stream
 	var objectsTraversed = 0;
 	#end
-	public function addScene(sceneName: String, parent: Object, done: Object->Void) {
-		if (parent == null) {
+	public function addScene(sceneName: String, parent: Object, done: Object->Void, ?onError: kha.AssetError->Void) {
+		var selfParent: Bool = parent == null;
+		if (selfParent) {
 			parent = addObject();
 			parent.name = sceneName;
 		}
 		Data.getSceneRaw(sceneName, function(format: TSceneFormat) {
+			parent.sceneRaw = format; // Lets `Object.getGroup()` resolve this scene's collections
 			loadEmbeddedData(format.embedded_datas, function() { // Additional scene assets
 				#if arm_stream
 				objectsTraversed = 0;
@@ -436,6 +440,9 @@ class Scene {
 					});
 				}
 			});
+		}, function(error: kha.AssetError) {
+			if (selfParent) parent.remove();
+			if (onError != null) onError(error);
 		});
 	}
 
