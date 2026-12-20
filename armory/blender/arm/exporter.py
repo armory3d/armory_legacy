@@ -940,7 +940,7 @@ class ArmoryExporter:
                             continue
                         if child.parent is not None and child.parent.name in collection.objects:
                             continue
-                        if child.type == 'CAMERA':
+                        if child.type == 'CAMERA' and not getattr(child.data, 'arm_overlay_camera', False):
                             self.output['camera_ref'] = arm.utils.asset_name(child)
                             self.has_spawning_camera = True
                         self.process_bobject(child)
@@ -952,6 +952,8 @@ class ArmoryExporter:
                             continue
                         # Save a deep copy before composing (for cloning later)
                         base_objects.append(copy.deepcopy(child_out))
+                        if len(base_objects) == 1:
+                            child_out['name'] = bobject.name  # First root takes the removed empty's name
                         # Compose empty transform with child transform
                         if 'transform' in child_out:
                             v = child_out['transform']['values']
@@ -959,11 +961,14 @@ class ArmoryExporter:
                             composed = empty_matrix @ child_matrix
                             child_out['transform']['values'] = ArmoryExporter.write_matrix(composed)
                     self._collection_base_objects[collection] = base_objects
-                    self.inlined_empty_children[bobject] = [obj['name'] for obj in base_objects]
+                    self.inlined_empty_children[bobject] = [bobject.name] + [obj['name'] for obj in base_objects[1:]]
                 else:
                     # Subsequent instances: clone from saved base objects
-                    for base_obj in self._collection_base_objects[collection]:
+                    base_objects = self._collection_base_objects[collection]
+                    for i, base_obj in enumerate(base_objects):
                         instance_obj = copy.deepcopy(base_obj)
+                        if i == 0:
+                            instance_obj['name'] = bobject.name  # First root takes the removed empty's name
                         # Compose this instance's empty transform
                         if 'transform' in instance_obj:
                             v = instance_obj['transform']['values']
@@ -976,7 +981,7 @@ class ArmoryExporter:
                             if 'children' not in out_parent:
                                 out_parent['children'] = []
                             out_parent['children'].append(instance_obj)
-                    self.inlined_empty_children[bobject] = [obj['name'] for obj in self._collection_base_objects[collection]]
+                    self.inlined_empty_children[bobject] = [bobject.name] + [obj['name'] for obj in base_objects[1:]]
                 return
 
         bobject_ref = self.bobject_array.get(bobject)
@@ -2293,7 +2298,7 @@ Make sure the mesh only has tris/quads.""")
                     self.process_bobject(bobject)
                     self.export_object(bobject, allow_inline=False)
 
-                if bobject.type == 'CAMERA':
+                if bobject.type == 'CAMERA' and not getattr(bobject.data, 'arm_overlay_camera', False):
                     self.output['camera_ref'] = asset_name
                     self.has_spawning_camera = True
 
@@ -2366,6 +2371,9 @@ Make sure the mesh only has tris/quads.""")
 
         o['frustum_culling'] = objref.arm_frustum_culling
         o['clear_color'] = self.get_camera_clear_color()
+        if getattr(objref, 'arm_overlay_camera', False):
+            o['overlay'] = True
+            assets.add_khafile_def('rp_overlay_cameras')
 
         self.output['camera_datas'].append(o)
 
@@ -2696,7 +2704,7 @@ Make sure the mesh only has tris/quads.""")
                 'lifetime_random': psettings.lifetime_random,
                 'emit_from': emit_from,
                 # Velocity
-                # 'normal_factor': psettings.normal_factor,
+                'normal_factor': psettings.normal_factor,
                 # 'tangent_factor': psettings.tangent_factor,
                 # 'tangent_phase': psettings.tangent_phase,
                 'object_align_factor': (
@@ -2722,7 +2730,6 @@ Make sure the mesh only has tris/quads.""")
                 'instance_object': arm.utils.asset_name(psettings.instance_object),
                 # Field weights
                 'weight_gravity': psettings.effector_weights.gravity,
-                'weight_texture': psettings.effector_weights.texture,
                 # Textures
                 'texture_slots': texture_slots # For CPU particles
             }
@@ -2941,7 +2948,7 @@ Make sure the mesh only has tris/quads.""")
         if not ArmoryExporter.option_mesh_only:
             # The scene camera may not be exported, e.g. a leftover camera in a linked scene that
             # spawns its camera from a collection instance, keep the exported camera in that case
-            if self.scene.camera is not None and self.scene.camera in self.bobject_array:
+            if self.scene.camera is not None and self.scene.camera in self.bobject_array and not getattr(self.scene.camera.data, 'arm_overlay_camera', False):
                 self.output['camera_ref'] = arm.utils.asset_name(self.scene.camera)
             elif 'camera_ref' not in self.output:
                 if self.scene.name == arm.utils.get_project_scene_name():
@@ -3171,7 +3178,6 @@ Make sure the mesh only has tris/quads.""")
             shape = 5
 
         collision_margin = rb.collision_margin if rb.use_margin else 0.0
-        animated = 'true' if rb.kinematic else 'false'
 
         col_group = ''
         for b in rb.collision_collections:
@@ -3183,12 +3189,21 @@ Make sure the mesh only has tris/quads.""")
         trait = {}
         trait['type'] = 'Script'
         trait['class_name'] = 'armory.trait.physics.' + phys_pkg + '.KinematicCharacterController'
-        interpolate = 'true' if bobject.arm_rb_interpolate else 'false'
-        # Constructor: mass, shape, jumpSpeed, friction, restitution, collisionMargin, animated, group, mask, interpolate
+        # HL/C can't create a trait dynamically with more than 8 constructor arguments, so extras go in params/flags
         trait['parameters'] = [
-            str(rb.mass), str(shape), '8.0', str(rb.friction), str(rb.restitution),
-            str(collision_margin), animated, str(int(col_group, 2)), str(int(col_mask, 2)), interpolate
+            str(shape), str(rb.mass), str(rb.friction), str(rb.restitution),
+            str(int(col_group, 2)), str(int(col_mask, 2))
         ]
+        character_params = {
+            'jumpSpeed': 8.0,
+            'collisionMargin': collision_margin
+        }
+        character_flags = {
+            'animated': rb.kinematic,
+            'interpolate': bobject.arm_rb_interpolate
+        }
+        trait['parameters'].append(arm.utils.get_haxe_json_string(character_params))
+        trait['parameters'].append(arm.utils.get_haxe_json_string(character_flags))
         o['traits'].append(trait)
 
     def post_export_object(self, bobject: bpy.types.Object, o, type):
@@ -3572,35 +3587,6 @@ Make sure the mesh only has tris/quads.""")
             if 'traits' not in self.output:
                 self.output['traits'] = []
             out_trait = {'type': 'Script', 'class_name': 'armory.trait.navigation.Navigation'}
-            self.output['traits'].append(out_trait)
-
-        if wrd.arm_debug_console:
-            if 'traits' not in self.output:
-                self.output['traits'] = []
-            ArmoryExporter.export_ui = True
-            # Position
-            debug_console_pos_type = 2
-            if wrd.arm_debug_console_position == 'Left':
-                debug_console_pos_type = 0
-            elif wrd.arm_debug_console_position == 'Center':
-                debug_console_pos_type = 1
-            else:
-                debug_console_pos_type = 2
-            # Parameters
-            out_trait = {
-                'type': 'Script',
-                'class_name': 'armory.trait.internal.DebugConsole',
-                'parameters': [
-                    str(arm.utils.get_ui_scale()),
-                    str(wrd.arm_debug_console_scale),
-                    str(debug_console_pos_type),
-                    str(int(wrd.arm_debug_console_visible)),
-                    str(int(wrd.arm_debug_console_trace_pos)),
-                    str(int(arm.utils.get_debug_console_visible_sc())),
-                    str(int(arm.utils.get_debug_console_scale_in_sc())),
-                    str(int(arm.utils.get_debug_console_scale_out_sc()))
-                ]
-            }
             self.output['traits'].append(out_trait)
 
         if arm.utils.is_livepatch_enabled():
