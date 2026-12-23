@@ -296,6 +296,8 @@ def export_data(fp, sdk_path):
             shutil.rmtree(build_dir + '/krom-resources', onerror=remove_readonly)
         if os.path.isdir(build_dir + '/debug/krom-resources'):
             shutil.rmtree(build_dir + '/debug/krom-resources', onerror=remove_readonly)
+        for path in glob.glob(build_dir + '/debug/*-hl-resources'):
+            shutil.rmtree(path, onerror=remove_readonly)
         if os.path.isdir(build_dir + '/windows-resources'):
             shutil.rmtree(build_dir + '/windows-resources', onerror=remove_readonly)
         if os.path.isdir(build_dir + '/linux-resources'):
@@ -519,8 +521,10 @@ def compile(assets_only=False):
         kha_target_name = arm.utils.get_kha_target(target_name)
         if kha_target_name != '':
             cmd.append(kha_target_name)
-        if state.is_play and kha_target_name == 'windows-hl':
-            cmd.append('--jit')
+        if state.is_play and kha_target_name.endswith('-hl'):
+            cmd.append('--noproject')
+            # HACK: C backends need their own .hdll here, Aura falls back to Haxe. This should probably be in the Aura library.
+            cmd.append('--aura-no-backend')
         ffmpeg_path = arm.utils.get_ffmpeg_path()
         if ffmpeg_path not in (None, ''):
             cmd.append('--ffmpeg')
@@ -581,7 +585,7 @@ def compile(assets_only=False):
 
         #Project needs to be compiled at least once
         #before compilation server can work
-        if not os.path.exists(arm.utils.build_dir() + '/debug/krom/krom.js') and not state.is_publish:
+        if not os.path.exists(get_khajs_path(state.target)) and not state.is_publish:
             state.proc_build = run_proc(cmd, build_done)
         else:
             if assets_only or compilation_server:
@@ -735,23 +739,19 @@ def runtime_to_target():
     if wrd.arm_runtime == 'Krom':
         return 'krom'
     if wrd.arm_runtime == 'HashLink':
-        return 'windows-hl'
+        return {'win': 'windows-hl', 'linux': 'linux-hl', 'mac': 'macos-hl'}[arm.utils.get_os()]
     return 'html5'
 
 def get_khajs_path(target):
     if target == 'krom':
         return arm.utils.build_dir() + '/debug/krom/krom.js'
-    if target == 'windows-hl':
-        return arm.utils.build_dir() + '/debug/windows-hl/hlboot.dat'
+    if target.endswith('-hl'):
+        return arm.utils.build_dir() + '/debug/' + arm.utils.get_kha_target(target) + '/hlboot.dat'
     return arm.utils.build_dir() + '/debug/html5/kha.js'
 
 def play():
     global scripts_mtime
     wrd = bpy.data.worlds['Arm']
-
-    if wrd.arm_runtime == 'HashLink' and arm.utils.get_os() != 'win':
-        log.error('The HashLink runtime is only available on Windows')
-        return
 
     if not build(target=runtime_to_target(), is_play=True):
         return
@@ -869,9 +869,9 @@ def build_success():
                 if wrd.arm_audio == 'Disabled':
                     cmd.append('--nosound')
         elif wrd.arm_runtime == 'HashLink':
-            path = arm.utils.get_fp_build() + '/debug/windows-hl'
-            os.chdir(path)
-            cmd = [path + '/hl.exe']
+            _, hl_path = arm.utils.hl_paths()
+            os.chdir(arm.utils.get_fp_build() + '/debug/' + arm.utils.get_kha_target(state.target))
+            cmd = [hl_path, 'hlboot.dat']
         try:
             state.proc_play = run_proc(cmd, play_done)
         except Exception:
