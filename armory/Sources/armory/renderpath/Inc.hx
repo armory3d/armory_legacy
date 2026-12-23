@@ -7,6 +7,15 @@ import armory.math.Helper;
 import kha.arrays.Float32Array;
 
 class Inc {
+	#if rp_ddgi
+	/** Probe atlases for the forward shaded materials (make_mesh under _DDGI). **/
+	public static function bindDDGI() {
+		path.bindTarget("ddgi_irradiance", "ddgiIrradiance");
+		path.bindTarget("ddgi_depth", "ddgiDepth");
+		path.bindTarget("ddgi_offsets", "ddgiOffsets");
+	}
+	#end
+
 	static var path: RenderPath;
 	public static var superSample = 1.0;
 
@@ -29,6 +38,8 @@ class Inc {
 	static var m = iron.math.Mat4.identity();
 	static var voxel_ca1:kha.compute.ConstantLocation;
 	static var voxel_cb1:kha.compute.ConstantLocation;
+	static var voxel_cc1:kha.compute.ConstantLocation;
+	static var voxel_cd1:kha.compute.ConstantLocation;
 	#if (rp_voxels == "Voxel GI")
 	static var voxel_td1:kha.compute.TextureUnit;
 	static var voxel_te1:kha.compute.TextureUnit;
@@ -67,6 +78,12 @@ class Inc {
 	#end
 	#if arm_envcol
 	static var voxel_ch3:kha.compute.ConstantLocation;
+	#end
+	#if rp_ddgi
+	static var ddgi_ta1:kha.compute.TextureUnit;
+	static var ddgi_tb1:kha.compute.TextureUnit;
+	static var ddgi_tc1:kha.compute.TextureUnit;
+	static var ddgi_ca1:kha.compute.ConstantLocation;
 	#end
 	#if (rp_voxels == "Voxel GI")
 	static var voxel_sh4:kha.compute.Shader = null;
@@ -633,6 +650,10 @@ class Inc {
 		#end
 		#end
 
+		#if rp_ddgi
+		bindDDGI();
+		#end
+
 		#if rp_ssrs
 		path.bindTarget("_main", "gbufferD");
 		#end
@@ -696,6 +717,11 @@ class Inc {
 			t.displayp = getDisplayp();
 			t.scale = getSuperSampling(); // render resolution, like the gbuffers the resolves read
 			t.format = "RGBA32";
+			#if rp_ddgi
+			// HDR: probe irradiance and traced reflections exceed 1 (the
+			// writers declare rgba16f under _DDGI)
+			if (t.name == "voxels_diffuse" || t.name == "voxels_specular") t.format = "RGBA64";
+			#end
 			#if (rp_voxels == "Voxel AO")
 			if (t.name == "voxels_shadows") t.format = "R8"; // voxel_resolve_shadows declares r8 in AO mode
 			#end
@@ -740,7 +766,7 @@ class Inc {
 						t.format = "R32";
 						t.width = res * 6;
 						t.height = res;
-						t.depth = res * 16;
+						t.depth = res * 13; // basecol rgba, emission rgb, normal rg, light rgb, count
 						t.mipmaps = false;
 					}
 				}
@@ -881,6 +907,16 @@ class Inc {
 			#if (rp_voxels == "Voxel GI")
 			voxel_td1 = voxel_sh1.getTextureUnit("voxelsSampler");
 			voxel_te1 = voxel_sh1.getTextureUnit("SDF");
+			voxel_cc1 = voxel_sh1.getConstantLocation("envmapStrength");
+			#if rp_ddgi
+			ddgi_ta1 = voxel_sh1.getTextureUnit("ddgiIrradiance");
+			ddgi_tb1 = voxel_sh1.getTextureUnit("ddgiDepth");
+			ddgi_tc1 = voxel_sh1.getTextureUnit("ddgiOffsets");
+			ddgi_ca1 = voxel_sh1.getConstantLocation("ddgiGrid");
+			#end
+			#if arm_irradiance
+			voxel_cd1 = voxel_sh1.getConstantLocation("shirr");
+			#end
 			#end
 		}
 		#if (arm_voxelgi_shadows || rp_voxels == "Voxel GI")
@@ -1020,6 +1056,22 @@ class Inc {
 		kha.compute.Compute.setFloats(voxel_ca1, fa);
 
 		kha.compute.Compute.setInt(voxel_cb1, iron.RenderPath.clipmapLevel);
+
+		#if (rp_voxels == "Voxel GI")
+		var world = iron.Scene.active.world;
+		kha.compute.Compute.setFloat(voxel_cc1, world == null ? 0.0 : world.probe.raw.strength);
+		#if rp_ddgi
+		kha.compute.Compute.setSampledTexture(ddgi_ta1, rts.get("ddgi_irradiance").image);
+		kha.compute.Compute.setSampledTexture(ddgi_tb1, rts.get("ddgi_depth").image);
+		DDGI.setAtlasSampler(ddgi_ta1);
+		DDGI.setAtlasSampler(ddgi_tb1);
+		kha.compute.Compute.setSampledTexture(ddgi_tc1, rts.get("ddgi_offsets").image);
+		kha.compute.Compute.setFloats(ddgi_ca1, DDGI.voxelGrid());
+		#end
+		#if arm_irradiance
+		kha.compute.Compute.setFloats(voxel_cd1, world == null ? iron.data.WorldData.getEmptyIrradiance() : world.probe.irradiance);
+		#end
+		#end
 
 		kha.compute.Compute.compute(Std.int(res / 8), Std.int(res / 8), Std.int(res / 8));
 	}

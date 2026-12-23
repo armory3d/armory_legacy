@@ -109,7 +109,7 @@ def add_world_defs():
     voxelao = False
     has_voxels = arm.utils.voxel_support()
     if has_voxels and rpdat.arm_material_model == 'Full':
-        if rpdat.rp_voxels == 'Voxel GI':
+        if rpdat.rp_voxels in ('Voxel GI', 'DDGI'):
             voxelgi = True
         elif rpdat.rp_voxels == 'Voxel AO':
             voxelao = True
@@ -126,6 +126,28 @@ def add_world_defs():
             if rpdat.arm_voxelgi_refract:
                 wrd.world_defs += '_VoxelRefract'
                 assets.add_khafile_def('arm_voxelgi_refract')
+            if rpdat.rp_voxels == 'DDGI' and rpdat.rp_renderer == 'Deferred':
+                # Probe grid updated by rays traced through the voxels,
+                # replaces the voxel diffuse cones
+                wrd.world_defs += '_DDGI'
+                assets.add_khafile_def('rp_ddgi')
+                for sh in ['ddgi_relocate', 'ddgi_trace', 'ddgi_blend', 'ddgi_resolve']:
+                    assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/' + sh + '/' + sh + '.comp.glsl')
+                assets.add_shader_pass('copy_pass')  # full resolution depth "ddgi_d"
+                if rpdat.arm_ddgi_rays_source == 'Hardware':
+                    # Probe rays traced against the triangles with ray queries
+                    # (Vulkan); falls back to the voxels when unavailable
+                    assets.add_khafile_def('rp_ddgi_rt')
+                    wrd.world_defs += '_DDGIRT'
+                    assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/ddgi_trace_rt/ddgi_trace_rt.comp.glsl')
+                    assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/ddgi_reflect_rt/ddgi_reflect_rt.comp.glsl')
+                    assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/ddgi_reflect_temporal/ddgi_reflect_temporal.comp.glsl')
+                    if rpdat.arm_voxelgi_refract:
+                        assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/ddgi_refract_rt/ddgi_refract_rt.comp.glsl')
+                        assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/ddgi_refract_filter/ddgi_refract_filter.comp.glsl')
+                if rpdat.arm_ddgi_debug:
+                    assets.add_khafile_def('rp_ddgi_debug')
+                    assets.add_shader_pass('ddgi_debug')
 
         elif voxelao:
             assets.add_shader_external(arm.utils.get_sdk_path() + '/armory/Shaders/voxel_resolve_ao/voxel_resolve_ao.comp.glsl')
@@ -348,17 +370,22 @@ def build():
             assets.add_shader_pass('blur_adaptive_pass')
             if rpdat.arm_ssr_half_res:
                 assets.add_khafile_def('rp_ssr_half')
-            if rpdat.rp_ssr_voxel_fallback and rpdat.rp_voxels == 'Voxel GI' and rpdat.rp_renderer == 'Deferred' and '_VoxelGI' in wrd.world_defs:
+            if rpdat.rp_ssr_voxel_fallback and rpdat.rp_voxels in ('Voxel GI', 'DDGI') and rpdat.rp_renderer == 'Deferred' and '_VoxelGI' in wrd.world_defs:
                 # SSR runs before the voxel specular resolve, which only
                 # traces cones where SSR found nothing
                 wrd.world_defs += '_SSRVoxelFallback'
                 assets.add_khafile_def('rp_ssr_voxel_fallback')
                 assets.add_shader_pass('copy_pass')
 
-        if rpdat.rp_ss_refraction:
+        if arm.utils.refraction_layer(rpdat):
+            # Also for the DDGI ray traced refraction alone: the refractive
+            # layer, its targets and passes are the same
             wrd.world_defs += '_SSRefraction'
             assets.add_khafile_def('rp_ssrefr')
             assets.add_shader_pass('ssrefr_pass')
+            if rpdat.rp_ss_refraction:
+                # The screen space march runs (before the refraction rays)
+                assets.add_khafile_def('rp_ssrefr_screen')
             if rpdat.rp_ss_refraction_nested:
                 assets.add_khafile_def('rp_ssrefr_nested')
             if rpdat.rp_renderer == "Forward":
@@ -378,7 +405,8 @@ def build():
 
     has_voxels = arm.utils.voxel_support()
     if rpdat.rp_voxels != "Off" and has_voxels and rpdat.arm_material_model == 'Full':
-        assets.add_khafile_def('rp_voxels={0}'.format(rpdat.rp_voxels))
+        # DDGI runs on top of the Voxel GI pipeline (rp_ddgi, see add_world_defs)
+        assets.add_khafile_def('rp_voxels={0}'.format('Voxel GI' if rpdat.rp_voxels == 'DDGI' else rpdat.rp_voxels))
         assets.add_khafile_def('rp_voxelgi_resolution={0}'.format(rpdat.rp_voxelgi_resolution))
         assets.add_khafile_def('rp_voxelgi_resolution_z={0}'.format(rpdat.rp_voxelgi_resolution_z))
     else:

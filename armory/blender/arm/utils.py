@@ -794,7 +794,8 @@ def asset_name(bdata):
     """Get the qualified asset name, with library suffix for linked data.
 
     For local assets, returns just the name.
-    For linked assets, returns 'name_libraryname' to ensure uniqueness.
+    For linked assets, returns 'name_librarysuffix' to ensure uniqueness,
+    see linked_utils.library_suffix().
     """
     import arm.linked_utils as linked_utils
     return linked_utils.asset_name(bdata)
@@ -842,6 +843,17 @@ def logic_editor_space(context_screen=None):
 def voxel_support():
     # macos does not support opengl 4.5, needs metal
     return state.target != 'html5' and get_os() != 'mac'
+
+def ddgi_rt_refraction(rpdat) -> bool:
+    """Refraction traced with DDGI hardware rays: it draws the refractive
+    layer as screen space refraction does, the screen space march itself
+    only runs when that is enabled too (as SSR before the reflection rays)."""
+    return rpdat.rp_voxels == 'DDGI' and rpdat.rp_renderer == 'Deferred' and \
+        rpdat.arm_ddgi_rays_source == 'Hardware' and rpdat.arm_voxelgi_refract
+
+def refraction_layer(rpdat) -> bool:
+    """Refractive materials drawn in their own layer over the background."""
+    return rpdat.rp_ss_refraction or ddgi_rt_refraction(rpdat)
 
 def get_cascade_size(rpdat):
     cascade_size = int(rpdat.rp_shadowmap_cascade)
@@ -1062,7 +1074,7 @@ def target_to_gapi(arm_project_target: str) -> str:
         return 'arm_gapi_' + arm.utils.get_os()
     elif arm_project_target == 'krom-windows':
         return 'arm_gapi_win'
-    elif arm_project_target == 'windows-hl':
+    elif arm_project_target in ('windows-hl', 'windows'):
         return 'arm_gapi_win'
     elif arm_project_target == 'krom-linux':
         return 'arm_gapi_linux'

@@ -195,6 +195,7 @@ class ARM_PT_ParticlesPropsPanel(bpy.types.Panel):
         if obj == None:
             return
 
+        layout.prop(obj.settings, 'arm_particle_type')
         layout.prop(obj.settings, 'arm_auto_start')
         layout.prop(obj.settings, 'arm_is_unique')
         layout.prop(obj.settings, 'arm_local_coords')
@@ -231,6 +232,7 @@ class ARM_PT_PhysicsPropsPanel(bpy.types.Panel):
             layout.prop(obj, 'arm_rb_linear_factor')
             layout.prop(obj, 'arm_rb_angular_factor')
             layout.prop(obj, 'arm_rb_angular_friction')
+            layout.prop(obj, 'arm_rb_kinematic_character')
             layout.prop(obj, 'arm_rb_trigger')
             layout.prop(obj, 'arm_rb_ccd')
             layout.prop(obj, 'arm_rb_interpolate')
@@ -260,6 +262,7 @@ class ARM_PT_DataPropsPanel(bpy.types.Panel):
         wrd = bpy.data.worlds['Arm']
         if obj.type == 'CAMERA':
             layout.prop(obj.data, 'arm_frustum_culling')
+            layout.prop(obj.data, 'arm_overlay_camera')
         elif obj.type == 'MESH' or obj.type == 'FONT' or obj.type == 'META':
             layout.prop(obj.data, 'arm_dynamic_usage')
             layout.operator("arm.invalidate_cache")
@@ -1038,6 +1041,14 @@ class ARM_PT_ArmoryExporterWindowsSettingsPanel(ExporterTargetSettingsMixin, bpy
     bl_label = "Windows Settings"
     arm_target = 'windows-hl'  # See ExporterTargetSettingsMixin
 
+    @classmethod
+    def poll(cls, context):
+        wrd = bpy.data.worlds['Arm']
+        if (len(wrd.arm_exporterlist) > 0) and (wrd.arm_exporterlist_index >= 0):
+            item = wrd.arm_exporterlist[wrd.arm_exporterlist_index]
+            return item.arm_project_target in ('windows-hl', 'windows')
+        return False
+
     def draw(self, context):
         layout = self.layout
         layout.use_property_split = True
@@ -1200,6 +1211,7 @@ class ARM_PT_ProjectModulesPanel(bpy.types.Panel):
         layout.prop(wrd, 'arm_navigation')
         if wrd.arm_navigation != 'Disabled':
             layout.prop(wrd, 'arm_navigation_engine')
+        layout.prop(wrd, 'arm_particles')
         layout.prop(wrd, 'arm_ui')
         layout.prop(wrd, 'arm_network')
 
@@ -1313,8 +1325,8 @@ class ArmoryBuildProjectButton(bpy.types.Operator):
         assets.invalidate_enabled = False
         if wrd.arm_clear_on_compile:
             os.system("cls")
-        make.build(item.arm_project_target, is_export=True)
-        make.compile()
+        if make.build(item.arm_project_target, is_export=True):
+            make.compile()
         wrd.arm_rplist_index = rplist_index
         assets.invalidate_enabled = True
         return{'FINISHED'}
@@ -1361,8 +1373,8 @@ class ArmoryPublishProjectButton(bpy.types.Operator):
         assets.invalidate_enabled = False
         if wrd.arm_clear_on_compile:
             os.system("cls")
-        make.build(item.arm_project_target, is_publish=True, is_export=True)
-        make.compile()
+        if make.build(item.arm_project_target, is_publish=True, is_export=True):
+            make.compile()
         wrd.arm_rplist_index = rplist_index
         assets.invalidate_enabled = True
         return{'FINISHED'}
@@ -1557,7 +1569,6 @@ class ARM_PT_RenderPathRendererPanel(bpy.types.Panel):
             layout.prop(rpdat, 'arm_tess_shadows_inner')
             layout.prop(rpdat, 'arm_tess_shadows_outer')
 
-        layout.prop(rpdat, 'arm_particles')
         layout.separator(factor=0.1)
 
         col = layout.column()
@@ -1741,8 +1752,16 @@ class ARM_PT_RenderPathShadowsPanel(bpy.types.Panel):
             row.alignment = 'RIGHT'
             row.label(text='Warning: Game will crash if texture size is higher than max texture size allowed by target.', icon='ERROR')
 
+def _get_rpdat():
+    wrd = bpy.data.worlds['Arm']
+    if len(wrd.arm_rplist) <= wrd.arm_rplist_index:
+        return None
+    return wrd.arm_rplist[wrd.arm_rplist_index]
+
 class ARM_PT_RenderPathVoxelsPanel(bpy.types.Panel):
-    bl_label = "Voxels"
+    """Dynamic global illumination. All methods voxelize the scene around the
+    camera; Voxel GI/AO cone trace the voxels, DDGI traces probe rays through them."""
+    bl_label = "Global Illumination"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "render"
@@ -1753,39 +1772,157 @@ class ARM_PT_RenderPathVoxelsPanel(bpy.types.Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        wrd = bpy.data.worlds['Arm']
-        if len(wrd.arm_rplist) <= wrd.arm_rplist_index:
+        rpdat = _get_rpdat()
+        if rpdat is None:
             return
-        rpdat = wrd.arm_rplist[wrd.arm_rplist_index]
 
         layout.prop(rpdat, 'rp_voxels')
+        if rpdat.rp_voxels == 'Off':
+            return
+        if rpdat.arm_material_model != 'Full':
+            layout.label(text="Needs the Full material model", icon='ERROR')
+        if rpdat.rp_voxels == 'DDGI' and rpdat.rp_renderer != 'Deferred':
+            layout.label(text="DDGI needs the Deferred renderer, Forward uses Voxel GI", icon='ERROR')
+
+        col = layout.column(align=True)
+        if rpdat.rp_voxels == 'DDGI' and rpdat.arm_ddgi_rays_source == 'Hardware':
+            col.label(text="Diffuse light from probes, reflections and refraction", icon='INFO')
+            col.label(text="from hardware rays traced through the meshes.")
+        elif rpdat.rp_voxels == 'DDGI':
+            col.label(text="Diffuse light from probes, reflections from voxel cones.", icon='INFO')
+            col.label(text="Probe rays are traced through the voxel scene.")
+        elif rpdat.rp_voxels == 'Voxel GI':
+            col.label(text="Diffuse light and reflections from voxel cones.", icon='INFO')
+        else:
+            col.label(text="Ambient occlusion from voxel cones.", icon='INFO')
+
+class ARM_PT_RenderPathGIVoxelScenePanel(bpy.types.Panel):
+    bl_label = "Voxel Scene"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "render"
+    bl_options = {'DEFAULT_CLOSED'}
+    bl_parent_id = "ARM_PT_RenderPathVoxelsPanel"
+
+    @classmethod
+    def poll(cls, context):
+        rpdat = _get_rpdat()
+        # DDGI hardware rays trace the meshes, nothing is voxelized
+        return rpdat is not None and rpdat.rp_voxels != 'Off' and \
+            not (rpdat.rp_voxels == 'DDGI' and rpdat.arm_ddgi_rays_source == 'Hardware')
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        rpdat = _get_rpdat()
+
         col = layout.column()
-        col.enabled = rpdat.rp_voxels != 'Off'
-        col2 = col.column()
-        col2.enabled = rpdat.rp_voxels == 'Voxel GI'
-        col3 = col.column()
-        col3.enabled = rpdat.rp_voxels == 'Voxel AO'
-        #col.prop(rpdat, 'arm_voxelgi_shadows', text='Shadows')
-        col2.prop(rpdat, 'arm_voxelgi_refract', text='Refraction')
-        col.prop(rpdat, 'arm_voxelgi_clipmap_count', text="Clipmap Count")
+        col.prop(rpdat, 'arm_voxelgi_clipmap_count', text="Clipmaps")
         col.prop(rpdat, 'rp_voxelgi_resolution')
         col.prop(rpdat, 'arm_voxelgi_size')
-        #col.prop(rpdat, 'rp_voxelgi_resolution_z')
-        col2.enabled = rpdat.rp_voxels == 'Voxel GI'
-        #col.prop(rpdat, 'arm_voxelgi_temporal')
-        col.label(text="Light")
-        col2 = col.column()
-        col2.enabled = rpdat.rp_voxels == 'Voxel GI'
-        col2.prop(rpdat, 'arm_voxelgi_diff')
-        col2.prop(rpdat, 'arm_voxelgi_spec')
-        col2.prop(rpdat, 'arm_voxelgi_refr')
-        #col.prop(rpdat, 'arm_voxelgi_shad')
-        #col.prop(rpdat, 'arm_voxelgi_env')
-        col.prop(rpdat, 'arm_voxelgi_occ')
-        col.label(text="Ray")
+        res = int(rpdat.rp_voxelgi_resolution)
+        extent0 = 2.0 * rpdat.arm_voxelgi_size * res
+        extent = extent0 * 2 ** (rpdat.arm_voxelgi_clipmap_count - 1)
+        col.label(text=f"Covers {extent0:g} m around the camera finely, {extent:g} m in total")
+
+class ARM_PT_RenderPathGIConeTracingPanel(bpy.types.Panel):
+    bl_label = "Cone Tracing"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "render"
+    bl_options = {'DEFAULT_CLOSED'}
+    bl_parent_id = "ARM_PT_RenderPathVoxelsPanel"
+
+    @classmethod
+    def poll(cls, context):
+        rpdat = _get_rpdat()
+        # No cones with DDGI hardware rays: the settings that still apply are
+        # in the DDGI Probes panel
+        return rpdat is not None and rpdat.rp_voxels != 'Off' and \
+            not (rpdat.rp_voxels == 'DDGI' and rpdat.arm_ddgi_rays_source == 'Hardware')
+
+    def draw_header(self, context):
+        rpdat = _get_rpdat()
+        if rpdat.rp_voxels == 'DDGI':
+            self.layout.label(text="(reflections)")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        rpdat = _get_rpdat()
+        gi = rpdat.rp_voxels in ('Voxel GI', 'DDGI')
+
+        col = layout.column()
+        if rpdat.rp_voxels == 'Voxel GI':
+            col.prop(rpdat, 'arm_voxelgi_diff', text="Diffuse")
+        if gi:
+            col.prop(rpdat, 'arm_voxelgi_spec', text="Reflections")
+            col.prop(rpdat, 'arm_voxelgi_refract', text="Trace Refraction")
+            sub = col.column()
+            sub.enabled = rpdat.arm_voxelgi_refract
+            sub.prop(rpdat, 'arm_voxelgi_refr', text="Refraction")
+        col.prop(rpdat, 'arm_voxelgi_occ', text="Occlusion" if rpdat.rp_voxels != 'DDGI' else "Occlusion (also DDGI)")
+        col.separator()
         col.prop(rpdat, 'arm_voxelgi_step')
-        #col.prop(rpdat, 'arm_voxelgi_offset')
         col.prop(rpdat, 'arm_voxelgi_range')
+
+class ARM_PT_RenderPathGIDDGIPanel(bpy.types.Panel):
+    bl_label = "DDGI Probes"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "render"
+    bl_parent_id = "ARM_PT_RenderPathVoxelsPanel"
+
+    @classmethod
+    def poll(cls, context):
+        rpdat = _get_rpdat()
+        return rpdat is not None and rpdat.rp_voxels == 'DDGI'
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        rpdat = _get_rpdat()
+
+        col = layout.column()
+        col.prop(rpdat, 'arm_voxelgi_diff', text="Intensity")
+        col.prop(rpdat, 'arm_ddgi_rays_source')
+        if rpdat.arm_ddgi_rays_source == 'Hardware':
+            # Hardware rays also trace the reflections and refraction
+            col.separator()
+            col.prop(rpdat, 'arm_voxelgi_occ', text="Occlusion")
+            col.prop(rpdat, 'arm_voxelgi_spec', text="Reflections")
+            col.prop(rpdat, 'arm_voxelgi_refract', text="Trace Refraction")
+            sub = col.column()
+            sub.enabled = rpdat.arm_voxelgi_refract
+            sub.prop(rpdat, 'arm_voxelgi_refr', text="Refraction")
+        col.separator()
+        col.prop(rpdat, 'arm_ddgi_cascades')
+        col.prop(rpdat, 'arm_ddgi_probe_count')
+        col.prop(rpdat, 'arm_ddgi_spacing')
+        pc = rpdat.arm_ddgi_probe_count
+        s0 = rpdat.arm_ddgi_spacing
+        s1 = s0 * 2 ** (rpdat.arm_ddgi_cascades - 1)
+        dims = lambda sp: ' x '.join(f"{(n - 1) * sp:g}" for n in pc)
+        col.label(text=f"Covers {dims(s0)} m" + (f", up to {dims(s1)} m" if rpdat.arm_ddgi_cascades > 1 else ""))
+        total = pc[0] * pc[1] * pc[2] * rpdat.arm_ddgi_cascades
+        col.label(text=f"{total} probes, {total * int(rpdat.arm_ddgi_rays) // int(rpdat.arm_ddgi_update)} rays per frame")
+        per_cascade = pc[0] * pc[1] * pc[2]
+        if max(pc[0] * pc[1] * 16, pc[2] * rpdat.arm_ddgi_cascades * 16, per_cascade, int(rpdat.arm_ddgi_rays) * rpdat.arm_ddgi_cascades) > 16384:
+            col.label(text="Probe textures exceed 16384 texels, reduce the probes", icon='ERROR')
+
+        col.separator()
+        col.prop(rpdat, 'arm_ddgi_rays')
+        col.prop(rpdat, 'arm_ddgi_update')
+        col.prop(rpdat, 'arm_ddgi_ray_length')
+        col.prop(rpdat, 'arm_ddgi_hysteresis')
+        col.separator()
+        col.prop(rpdat, 'arm_ddgi_normal_bias')
+        col.prop(rpdat, 'arm_ddgi_view_bias')
+        col.separator()
+        col.prop(rpdat, 'arm_ddgi_debug')
 
 class ARM_PT_RenderPathWorldPanel(bpy.types.Panel):
     bl_label = "World"
@@ -2867,6 +3004,9 @@ __REG_CLASSES = (
     ARM_PT_RenderPathRendererPanel,
     ARM_PT_RenderPathShadowsPanel,
     ARM_PT_RenderPathVoxelsPanel,
+    ARM_PT_RenderPathGIVoxelScenePanel,
+    ARM_PT_RenderPathGIConeTracingPanel,
+    ARM_PT_RenderPathGIDDGIPanel,
     ARM_PT_RenderPathWorldPanel,
     ARM_PT_RenderPathPostProcessPanel,
     ARM_PT_RenderPathCompositorPanel,

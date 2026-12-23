@@ -158,8 +158,8 @@ def remove_readonly(func, path, excinfo):
     func(path)
 
 
-def write_khafilejs(is_play, export_physics: bool, export_navigation: bool, export_ui: bool, export_network: bool, is_publish: bool,
-                    import_traits: List[str]) -> None:
+def write_khafilejs(is_play, export_physics: bool, export_navigation: bool, export_ui: bool, export_network: bool,
+                    export_particles: bool, is_publish: bool, import_traits: List[str]) -> None:
     wrd = bpy.data.worlds['Arm']
     rpdat = arm.utils.get_rp()
 
@@ -175,7 +175,7 @@ def write_khafilejs(is_play, export_physics: bool, export_navigation: bool, expo
     do_relpath_sdk = rel_path and on_same_drive(sdk_path, project_path)
 
     # Determine if assets should go to data folder (used for hook assets and later)
-    use_data_dir = is_publish and (state.target == 'krom-windows' or state.target == 'krom-linux' or state.target == 'windows-hl' or state.target == 'linux-hl' or state.target == 'html5')
+    use_data_dir = is_publish and (state.target == 'krom-windows' or state.target == 'krom-linux' or state.target == 'windows-hl' or state.target == 'windows' or state.target == 'linux-hl' or state.target == 'html5')
 
     with open('khafile.js', 'w', encoding="utf-8") as khafile:
         khafile.write(
@@ -459,12 +459,8 @@ let project = new Project('""" + arm.utils.safesrc(wrd.arm_project_name + '-' + 
         if rpdat.arm_morph_target != 'Off':
             assets.add_khafile_def('arm_morph_target')
 
-        if rpdat.arm_particles != 'Off':
+        if export_particles:
             assets.add_khafile_def('arm_particles')
-            if rpdat.arm_particles == 'GPU':
-                assets.add_khafile_def('arm_gpu_particles')
-            elif rpdat.arm_particles == 'CPU':
-                assets.add_khafile_def('arm_cpu_particles')
 
         if rpdat.rp_draw_order == 'Index':
             assets.add_khafile_def('arm_draworder_index')
@@ -618,10 +614,20 @@ class Main {
     public static inline var projectVersion = '""" + arm.utils.safestr(wrd.arm_project_version) + """';
     public static inline var projectPackage = '""" + arm.utils.safestr(wrd.arm_project_package) + """';""")
 
-        if rpdat.rp_voxels == 'Voxel GI' or rpdat.rp_voxels == 'Voxel AO':
+        if rpdat.rp_voxels in ('Voxel GI', 'Voxel AO', 'DDGI'):
             f.write("""
             public static inline var voxelgiClipmapCount = """ + str(rpdat.arm_voxelgi_clipmap_count) + """;
             public static inline var voxelgiVoxelSize = """ + str(round(rpdat.arm_voxelgi_size * 100) / 100) + """;""")
+        if rpdat.rp_voxels == 'DDGI':
+            pc = rpdat.arm_ddgi_probe_count
+            f.write(f"""
+            public static inline var ddgiProbeCountX = {pc[0]};
+            public static inline var ddgiProbeCountY = {pc[1]};
+            public static inline var ddgiProbeCountZ = {pc[2]};
+            public static inline var ddgiCascadeCount = {rpdat.arm_ddgi_cascades};
+            public static inline var ddgiSpacing = {rpdat.arm_ddgi_spacing};
+            public static inline var ddgiRaysPerProbe = {rpdat.arm_ddgi_rays};
+            public static inline var ddgiUpdateStride = {rpdat.arm_ddgi_update};""")
 
         if rpdat.rp_bloom:
 
@@ -845,7 +851,7 @@ const float ssrSearchDist = """ + str(round(rpdat.arm_ssr_search_dist * 100) / 1
 const float ssrFalloffExp = """ + str(round(rpdat.arm_ssr_falloff_exp * 100) / 100) + """;
 const float ssrJitter = """ + str(round(rpdat.arm_ssr_jitter * 100) / 100) + """;
 """)
-        if rpdat.rp_ss_refraction:
+        if arm.utils.refraction_layer(rpdat):
             f.write(
 """const float ss_refractionRayStep = """ + str(round(rpdat.arm_ss_refraction_ray_step * 100) / 100) + """;
 const float ss_refractionSearchDist = """ + str(round(rpdat.arm_ss_refraction_search_dist * 100) / 100) + """;
@@ -962,7 +968,18 @@ const float voxelgiRange = """ + str(round(rpdat.arm_voxelgi_range * 100) / 100)
 const float voxelgiShad = """ + str(round(rpdat.arm_voxelgi_shad * 100) / 100) + """;
 const float voxelgiEnv = """ + str(round(rpdat.arm_voxelgi_env * 100) / 100) + """;
 """)
-        if rpdat.rp_voxels == 'Voxel GI':
+        if rpdat.rp_voxels == 'DDGI':
+            pc = rpdat.arm_ddgi_probe_count
+            f.write(f"""const ivec3 ddgiProbeCount = ivec3({pc[0]}, {pc[1]}, {pc[2]});
+const int ddgiCascadeCount = {rpdat.arm_ddgi_cascades};
+const float ddgiSpacing = {rpdat.arm_ddgi_spacing:.6f};
+const int ddgiRaysPerProbe = {rpdat.arm_ddgi_rays};
+const float ddgiHysteresis = {rpdat.arm_ddgi_hysteresis:.6f};
+const float ddgiNormalBias = {rpdat.arm_ddgi_normal_bias:.6f};
+const float ddgiViewBias = {rpdat.arm_ddgi_view_bias:.6f};
+const float ddgiMaxRayDistance = {rpdat.arm_ddgi_ray_length:.6f};
+""")
+        if rpdat.rp_voxels in ('Voxel GI', 'DDGI'):
             f.write("""
 const float voxelgiDiff = """ + str(round(rpdat.arm_voxelgi_diff * 100) / 100) + """;
 const float voxelgiRefl = """ + str(round(rpdat.arm_voxelgi_spec * 100) / 100) + """;
