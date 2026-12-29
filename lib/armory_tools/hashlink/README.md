@@ -14,7 +14,7 @@ node bridge/build_all.js
 
 Run it when Kore or `Kha/Backends/Kore-HL` change. New natives also need a line in `bridge/prims.h`.
 
-`recast.hdll` is built separately, from `lib/haxerecast/hl`. Rename the resulting `recast.dll`:
+`bullet.hdll` and `recast.hdll` are built separately, from `lib/haxebullet/hl` and `lib/haxerecast/hl`. Rename the resulting `.dll`:
 
 ```bash
 ../../../Kha/Kore/Tools/windows_x64/kmake.exe --dynlib --compile --noshaders
