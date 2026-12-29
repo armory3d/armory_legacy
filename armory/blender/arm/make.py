@@ -523,8 +523,6 @@ def compile(assets_only=False):
             cmd.append(kha_target_name)
         if state.is_play and kha_target_name.endswith('-hl'):
             cmd.append('--noproject')
-            # HACK: C backends need their own .hdll here, Aura falls back to Haxe. This should probably be in the Aura library.
-            cmd.append('--aura-no-backend')
         ffmpeg_path = arm.utils.get_ffmpeg_path()
         if ffmpeg_path not in (None, ''):
             cmd.append('--ffmpeg')
