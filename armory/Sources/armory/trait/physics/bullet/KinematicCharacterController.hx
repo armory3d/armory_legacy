@@ -242,7 +242,14 @@ class KinematicCharacterController extends Trait {
 	}
 
 	public function jump(): Void{
+		#if js
 		character.jump();
+		#else
+		vec1.setX(0);
+		vec1.setY(0);
+		vec1.setZ(0);
+		character.jump(vec1); // Zero jumps up
+		#end
 	}
 
 	public function removeFromWorld() {

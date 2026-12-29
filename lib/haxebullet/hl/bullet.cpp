@@ -3162,10 +3162,10 @@ HL_PRIM bool HL_NAME(btKinematicCharacterController_canJump0)(_ref(btKinematicCh
 }
 DEFINE_PRIM(_BOOL, btKinematicCharacterController_canJump0, _IDL);
 
-HL_PRIM void HL_NAME(btKinematicCharacterController_jump0)(_ref(btKinematicCharacterController)* _this) {
-	_unref(_this)->jump();
+HL_PRIM void HL_NAME(btKinematicCharacterController_jump1)(_ref(btKinematicCharacterController)* _this, _ref(btVector3)* v) {
+	_unref(_this)->jump(*_unref(v));
 }
-DEFINE_PRIM(_VOID, btKinematicCharacterController_jump0, _IDL);
+DEFINE_PRIM(_VOID, btKinematicCharacterController_jump1, _IDL _IDL);
 
 HL_PRIM void HL_NAME(btKinematicCharacterController_setGravity1)(_ref(btKinematicCharacterController)* _this, _ref(btVector3)* gravity) {
 	_unref(_this)->setGravity(*_unref(gravity));

@@ -725,7 +725,7 @@ interface btKinematicCharacterController {
 	void setJumpSpeed (float jumpSpeed);
 	void setMaxJumpHeight (float maxJumpHeight);
 	boolean canJump ();
-	void jump ();
+	void jump ([Const,Ref] btVector3 v);
 	void setGravity ([Const,Ref] btVector3 gravity);
 	[Value] btVector3 getGravity ();
 	void setMaxSlope (float slopeRadians);
