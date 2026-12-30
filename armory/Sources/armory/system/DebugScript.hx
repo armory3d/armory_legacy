@@ -15,12 +15,13 @@ class DebugScript extends hscript.Interp {
 
 	function new() {
 		super();
-		// HL has no reflection for native functions
-		variables.set("Math", {
-			PI: Math.PI, abs: Math.abs, min: Math.min, max: Math.max, pow: Math.pow, sqrt: Math.sqrt,
-			sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan2: Math.atan2,
-			floor: Math.floor, ceil: Math.ceil, round: Math.round, random: Math.random
-		});
+		variables.set("Math", getMath());
+	}
+
+	/** Finds classes without a package, like `Std`. **/
+	override function resolve(id: String): Dynamic {
+		var c = variables.exists(id) ? null : Type.resolveClass(id);
+		return c != null ? c : super.resolve(id);
 	}
 
 	/** Finds classes by their full name, like `iron.system.Time`. **/
@@ -40,6 +41,18 @@ class DebugScript extends hscript.Interp {
 			case EField(e, f): getPath(e) + "." + f;
 			default: "";
 		}
+	}
+
+	/** HL has no reflection for native functions, so they are listed while compiling. **/
+	static macro function getMath() {
+		var fields = switch (haxe.macro.Context.getType("Math")) {
+			case TInst(c, _): c.get().statics.get();
+			default: [];
+		}
+		return {
+			expr: haxe.macro.Expr.ExprDef.EObjectDecl([for (f in fields) if (f.isPublic) { var name = f.name; {field: name, expr: macro Math.$name}; }]),
+			pos: haxe.macro.Context.currentPos()
+		};
 	}
 }
 #end
