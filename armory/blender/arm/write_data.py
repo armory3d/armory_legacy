@@ -421,6 +421,8 @@ let project = new Project('""" + arm.utils.safesrc(wrd.arm_project_name + '-' + 
 
         if wrd.arm_debug_console:
             assets.add_khafile_def('arm_debug')
+            if not os.path.exists('Libraries/hscript'):
+                khafile.write(add_armory_library(sdk_path, 'lib/hscript', rel_path=do_relpath_sdk))
 
             if rpdat.rp_renderer == 'Forward':
                 # deferred line frag shader is currently handled in make.py,

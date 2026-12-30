@@ -906,17 +906,15 @@ class DebugConsole {
 				// }
 			}
 			if (ui.tab(htab, lastTraces[0] == "" ? "Console" : lastTraces[0].substr(0, 20))) {
-				#if js
 				if (ui.panel(Id.handle({selected: false}), "Script")) {
 					ui.indent();
 					var t = ui.textInput(Id.handle());
 					if (ui.button("Run")) {
-						try { trace("> " + t); js.Lib.eval(t); }
+						try { trace("> " + t); DebugScript.run(t); }
 						catch (e: Dynamic) { trace(e); }
 					}
 					ui.unindent();
 				}
-				#end
 				if (ui.panel(Id.handle({selected: true}), "Log")) {
 					ui.indent();
 
