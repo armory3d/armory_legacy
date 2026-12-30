@@ -188,6 +188,29 @@ class DebugConsole {
 		haxeTrace(v, inf);
 	}
 
+	/** Breaks the lines that don't fit, at a space if possible. **/
+	static function drawTrace(text: String) {
+		final maxWidth = ui._w - ui.TEXT_OFFSET() * 2;
+		for (line in text.split("\n")) {
+			final chars = [for (i in 0...line.length) StringTools.fastCodeAt(line, i)];
+			var start = 0;
+			var space = 0;
+			var width = 0.0;
+			for (i in 0...chars.length) {
+				if (chars[i] == " ".code) space = i;
+				width += ui.ops.font.widthOfCharacters(ui.fontSize, chars, i, 1);
+				if (width > maxWidth) {
+					final end = space > start ? space : i;
+					ui.text(line.substring(start, end));
+					ui._y -= ui.ELEMENT_OFFSET();
+					start = end == space ? end + 1 : end;
+					width = ui.ops.font.widthOfCharacters(ui.fontSize, chars, start, i + 1 - start);
+				}
+			}
+			ui.text(line.substr(start));
+		}
+	}
+
 	static function isInActiveScene(o: iron.object.Object): Bool {
 		var root = iron.Scene.active.root;
 		while (o != null) {
@@ -931,7 +954,7 @@ class DebugConsole {
 
 					final eh = ui.t.ELEMENT_H;
 					ui.t.ELEMENT_H = ui.fontSize;
-					for (t in lastTraces) ui.text(t);
+					for (t in lastTraces) drawTrace(t);
 					ui.t.ELEMENT_H = eh;
 
 					ui.unindent();
