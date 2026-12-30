@@ -235,8 +235,10 @@ class RigidBody extends iron.Trait {
 			}
 		}
 		else if (shape == Shape.Terrain) {
-			#if js
 			var length = heightData.length;
+			var slice = Std.int(Math.sqrt(length)); // Assuming square terrain data
+			var axis = 2; // z
+			#if js
 			if (ammoArray == -1) {
 				ammoArray = bullet.Bt.Ammo._malloc(length);
 			}
@@ -244,15 +246,15 @@ class RigidBody extends iron.Trait {
 			for (i in 0...length) {
 				bullet.Bt.Ammo.HEAPU8[ammoArray + i] = heightData.get(i);
 			}
-			var slice = Std.int(Math.sqrt(length)); // Assuming square terrain data
-			var axis = 2; // z
 			var dataType = 5; // u8
 			btshape = new bullet.Bt.HeightfieldTerrainShape(slice, slice, ammoArray, 1 / 255, 0, 1, axis, dataType, false);
+			#else
+			btshape = new bullet.Bt.HeightfieldTerrainShape(slice, slice, cast @:privateAccess heightData.b, 1 / 255, 0, 1, axis, PHY_UCHAR, false);
+			#end
 			vec1.setX(transform.dim.x / slice);
 			vec1.setY(transform.dim.y / slice);
 			vec1.setZ(transform.dim.z);
 			btshape.setLocalScaling(vec1);
-			#end
 		}
 		else if (shape == Shape.Compound) {
 			// Create compound shape and add all child shapes
