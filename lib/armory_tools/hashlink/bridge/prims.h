@@ -1,6 +1,5 @@
 // arrays.c.h
 DEFINE_PRIM(_BYTES, kinc_bytebuffer_alloc, _I32);
-DEFINE_PRIM(_VOID, kinc_bytebuffer_free, _BYTES);
 DEFINE_PRIM(_I32, kinc_bytearray_getint8, _BYTES _I32);
 DEFINE_PRIM(_I32, kinc_bytearray_getuint8, _BYTES _I32);
 DEFINE_PRIM(_I32, kinc_bytearray_getint16, _BYTES _I32);
@@ -151,6 +150,7 @@ DEFINE_PRIM(_BYTES, kinc_pipeline_get_textureunit, _BYTES _BYTES);
 
 // sound.c.h
 DEFINE_PRIM(_BYTES, kinc_sound_init_wav, _BYTES _BYTES _REF(_I32) _REF(_F64));
+DEFINE_PRIM(_BYTES, kinc_sound_decode_vorbis, _BYTES _I32 _REF(_I32) _REF(_I32) _REF(_I32));
 DEFINE_PRIM(_BYTES, kinc_sound_init_vorbis, _BYTES _I32);
 DEFINE_PRIM(_BOOL, kinc_sound_next_vorbis_samples, _BYTES _BYTES _I32 _BOOL _BOOL);
 DEFINE_PRIM(_I32, kinc_sound_vorbis_get_length, _BYTES);
